@@ -1,0 +1,1563 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#1f3b57">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>監造日誌助手</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@azure/msal-browser@2.39.0/lib/msal-browser.min.js"></script>
+<style>
+  :root { --ink:#1d2733; --mut:#5b6876; --line:#d7dde4; --bg:#f4f6f8; --acc:#1f3b57; --ok:#2e7d4f; --warn:#a15c00; --err:#b3261e; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:-apple-system,"PingFang TC","Microsoft JhengHei",sans-serif; color:var(--ink); background:var(--bg); font-size:16px; }
+  header { background:var(--acc); color:#fff; padding:12px 16px; display:flex; align-items:center; justify-content:space-between; gap:8px; }
+  header h1 { font-size:18px; margin:0; font-weight:600; }
+  #status { font-size:13px; opacity:.9; text-align:right; }
+  nav { display:flex; background:#fff; border-bottom:1px solid var(--line); position:sticky; top:0; z-index:2; }
+  nav button { flex:1; padding:12px 4px; border:0; background:none; font-size:15px; color:var(--mut); border-bottom:3px solid transparent; }
+  nav button.on { color:var(--acc); border-bottom-color:var(--acc); font-weight:600; }
+  main { max-width:820px; margin:0 auto; padding:16px; }
+  section { display:none; } section.on { display:block; }
+  .card { background:#fff; border:1px solid var(--line); border-radius:10px; padding:14px; margin-bottom:14px; }
+  .card h2 { font-size:16px; margin:0 0 10px; }
+  label { display:block; font-size:14px; color:var(--mut); margin:10px 0 4px; }
+  input, select, textarea { width:100%; font-size:16px; padding:9px 10px; border:1px solid var(--line); border-radius:8px; background:#fff; color:var(--ink); font-family:inherit; }
+  textarea { min-height:260px; line-height:1.5; }
+  .row { display:grid; grid-template-columns:1fr 1fr; gap:0 12px; }
+  .btns { display:flex; gap:10px; flex-wrap:wrap; margin-top:12px; }
+  button.p, button.s { padding:11px 16px; border-radius:8px; font-size:15px; border:1px solid var(--acc); cursor:pointer; }
+  button.p { background:var(--acc); color:#fff; } button.s { background:#fff; color:var(--acc); }
+  button:disabled { opacity:.5; }
+  .hint { font-size:13px; color:var(--mut); margin-top:6px; line-height:1.5; }
+  .msg { padding:10px 12px; border-radius:8px; font-size:14px; margin-top:10px; white-space:pre-wrap; }
+  .msg.ok { background:#e8f4ec; color:var(--ok); } .msg.warn { background:#fdf3e3; color:var(--warn); } .msg.err { background:#fbe9e8; color:var(--err); }
+  table { width:100%; border-collapse:collapse; font-size:14px; }
+  td, th { border-top:1px solid var(--line); padding:7px 6px; vertical-align:top; text-align:left; }
+  th { width:34%; color:var(--mut); font-weight:500; }
+  td { white-space:pre-wrap; }
+  .tag { display:inline-block; font-size:12px; padding:2px 8px; border-radius:20px; background:#e7edf3; color:var(--acc); }
+  @media (max-width:560px) { .row { grid-template-columns:1fr; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>監造日誌助手</h1>
+  <div id="status">未連線（本機模式）</div>
+</header>
+<nav>
+  <button data-t="daily" class="on">今日日報</button>
+  <button data-t="project">專案設定</button>
+  <button data-t="conn">連線與範本</button>
+</nav>
+<main>
+
+<section id="daily" class="on">
+  <div class="card">
+    <h2>1. 貼上 Claude 整理好的內容</h2>
+    <label>專案（內容有寫「專案：」會自動切換）</label>
+    <select id="dProj"></select>
+    <label>內容（可同時包含日報、施工查驗、材料抽驗）</label>
+    <textarea id="dText" placeholder="【監造日報】&#10;日期：115/12/15&#10;天氣：上午 晴 / 下午 陰&#10;施工日誌：同廠商施工日誌&#10;一、施工項目及數量：&#10;- ...&#10;二、設計圖說施工監督：&#10;- ...&#10;三、材料查核：&#10;- ...&#10;四、職安衛：&#10;- 施工前檢查：完成&#10;- ...&#10;五、其他：&#10;- ...&#10;選填：累計工期= / 剩餘工期= / 預定進度= / 實際進度="></textarea>
+    <div class="btns"><button class="p" id="bParse">解析預覽</button><button class="s" id="bPaste">從剪貼簿貼上</button></div>
+    <div id="dMsg"></div>
+  </div>
+
+  <div class="card" id="pvCard" style="display:none">
+    <h2>2. 確認監造日報</h2>
+    <div id="modeBox" style="display:none" class="msg warn">
+      <div id="modeTxt"></div>
+      <label style="color:inherit;margin-top:8px"><input type="radio" name="mode" value="merge" checked style="width:auto"> 補登：把這次的內容加進當天原有的日報</label>
+      <label style="color:inherit"><input type="radio" name="mode" value="replace" style="width:auto"> 整份覆蓋：用這次的內容取代當天日報</label>
+    </div>
+    <table id="pvTable"></table>
+    <h2 style="margin-top:16px">選填數字 <span class="tag">留白可印出後手寫</span></h2>
+    <div class="row">
+      <div><label>累計工期</label><input id="o累計工期" inputmode="decimal"></div>
+      <div><label>剩餘工期</label><input id="o剩餘工期" inputmode="decimal"></div>
+      <div><label>預定進度(%)</label><input id="o預定進度" inputmode="decimal"></div>
+      <div><label>實際進度(%)</label><input id="o實際進度" inputmode="decimal"></div>
+      <div><label>工期展延天數</label><input id="o工期展延天數" inputmode="decimal"></div>
+      <div><label>不計工期</label><input id="o不計工期" inputmode="decimal"></div>
+    </div>
+  </div>
+  <div id="formCards"></div>
+  <div class="card" id="ctlCard" style="display:none"></div>
+  <div class="card" id="makeCard" style="display:none">
+    <div class="btns" style="margin-top:0"><button class="p" id="bMake">3. 全部產出</button></div>
+    <div id="mMsg"></div>
+  </div>
+</section>
+
+<section id="project">
+  <div class="card">
+    <h2>專案</h2>
+    <label>選擇專案</label>
+    <select id="pSel"></select>
+    <div class="btns"><button class="s" id="pNew">＋ 新增專案</button><button class="s" id="pDel">刪除此專案</button></div>
+  </div>
+  <div class="card">
+    <h2>專案基本資料（每份報表固定帶入）</h2>
+    <label>專案簡稱（也是 OneDrive 資料夾名稱）</label><input id="p_short">
+    <label>工程名稱</label><input id="p_name">
+    <div class="row">
+      <div><label>工程編號</label><input id="p_code"></div>
+      <div><label>契約工期（數字）</label><input id="p_duration" inputmode="decimal"></div>
+      <div><label>開工日期（例 115/4/10）</label><input id="p_startDate"></div>
+      <div><label>預定完工日期</label><input id="p_finishDate"></div>
+      <div><label>契約變更次數</label><input id="p_changes" placeholder="0次"></div>
+      <div><label>原契約金額</label><input id="p_amount"></div>
+    </div>
+    <label>變更後契約金額</label><input id="p_amountChanged">
+    <p class="hint">表報編號會用「開工日到填報日的天數」自動算；要指定的話，在日報加一行「選填：表報編號=123」。</p>
+    <h2 style="margin-top:16px">查驗照片紀錄</h2>
+    <div class="row">
+      <div><label>照片版面</label><select id="p_perPage"><option value="4">一頁 4 張（田字）</option><option value="2">一頁 2 張（上下）</option></select></div>
+      <div><label style="margin-top:34px;color:var(--ink)"><input type="checkbox" id="p_signatures" style="width:auto"> 顯示監造單位簽名欄位</label></div>
+    </div>
+    <label>備註</label><textarea id="p_remark" style="min-height:70px"></textarea>
+    <div class="btns"><button class="p" id="pSave">儲存專案</button></div>
+    <div id="pMsg"></div>
+  </div>
+</section>
+
+<section id="conn">
+  <div class="card">
+    <h2>OneDrive 連線</h2>
+    <label>應用程式 (用戶端) 識別碼 Client ID</label>
+    <input id="cId" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx">
+    <label>OneDrive 根資料夾</label>
+    <input id="cRoot" value="監造工具">
+    <div class="btns"><button class="s" id="cSave">儲存設定</button><button class="p" id="cLogin">登入 Microsoft</button><button class="s" id="cLogout">登出</button></div>
+    <p class="hint">沒填 Client ID 或沒登入時是「本機模式」：報表直接下載到這台裝置，不會存到 OneDrive，也不會更新原始紀錄。</p>
+    <div id="cMsg"></div>
+  </div>
+  <div class="card">
+    <h2>表單範本</h2>
+    <p class="hint">範本的檔名就是表單名稱，例如「監造報表範本.xlsx」「開關箱設備施工抽查紀錄表-1.docx」。App 會先找專案自己的範本（OneDrive「<span class="rootName">監造工具</span>/專案簡稱/範本/」），找不到才用共用範本（「<span class="rootName">監造工具</span>/範本/」）。本機模式則使用存在這台裝置的範本。可一次選多個檔。</p>
+    <label>選的檔案要存成</label>
+    <select id="tScope"><option value="shared">共用範本（所有專案）</option><option value="proj">目前專案專用</option></select>
+    <input type="file" id="tFile" accept=".xlsx,.docx" multiple style="margin-top:8px">
+    <div id="tList" class="hint"></div>
+    <div class="btns"><button class="s" id="tUpload">把這台裝置的範本上傳到 OneDrive</button></div>
+    <div id="tMsg"></div>
+  </div>
+  <div class="card">
+    <h2>管制總表（目前專案）</h2>
+    <p class="hint">放材料送審、材料檢(試)驗管制總表的 Excel，例如電力設備、儀電設備各一份。App 會依內容寫的「總表：工作表名稱」找到對應的檔案和工作表，再依「項次」更新那一列。OneDrive 位置：「<span class="rootName">監造工具</span>/專案簡稱/管制總表/」。</p>
+    <input type="file" id="cFile" accept=".xlsx" multiple>
+    <div id="cList" class="hint"></div>
+    <div class="btns"><button class="s" id="cUpload">把這台裝置的總表上傳到 OneDrive</button></div>
+    <div id="ctlMsg"></div>
+  </div>
+</section>
+</main>
+
+<script>
+// ===== 監造日誌核心邏輯（瀏覽器與 Node 共用）=====
+const WEEK = ['日', '一', '二', '三', '四', '五', '六'];
+const SEC_KEYS = { '一': 's1', '二': 's2', '三': 's3', '四': 's4', '五': 's5' };
+
+function parseDate(s) {
+  const m = String(s || '').match(/(\d{2,4})\s*[\/\.\-年]\s*(\d{1,2})\s*[\/\.\-月]\s*(\d{1,2})/);
+  if (!m) return null;
+  let y = +m[1];
+  if (y > 1911) y -= 1911;
+  const dt = new Date(y + 1911, +m[2] - 1, +m[3]);
+  if (isNaN(dt)) return null;
+  return { roc: y, m: +m[2], d: +m[3], date: dt };
+}
+function rocText(p) { return p ? `${p.roc}年${p.m}月${p.d}日` : ''; }
+function ymd(p) { return p ? `${p.roc}${String(p.m).padStart(2, '0')}${String(p.d).padStart(2, '0')}` : ''; }
+
+// 解析每日固定格式文字
+function parseReport(text) {
+  const r = { date: null, am: '', pm: '', logSame: false, logActual: false, precheck: '',
+    s1: [], s2: [], s3: [], s4: [], s5: [], opt: {}, warnings: [] };
+  let cur = null;
+  for (let raw of String(text).split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line || /^【.*】$/.test(line)) continue;
+    let m;
+    if ((m = line.match(/^專案[：:]\s*(.*)$/))) { r.project = m[1].trim(); cur = null; continue; }
+    if ((m = line.match(/^日期[：:]\s*(.+)$/))) { r.date = parseDate(m[1]); if (!r.date) r.warnings.push('日期看不懂：' + m[1]); cur = null; continue; }
+    if ((m = line.match(/^天氣[：:]\s*(.+)$/))) {
+      const am = m[1].match(/上午\s*[：:]?\s*([^\/／、,，]+)/), pm = m[1].match(/下午\s*[：:]?\s*([^\/／、,，]+)/);
+      r.am = am ? am[1].trim() : m[1].trim(); r.pm = pm ? pm[1].trim() : (am ? '' : m[1].trim());
+      cur = null; continue;
+    }
+    if ((m = line.match(/^施工日誌[：:]\s*(.*)$/))) { r.logSame = /同/.test(m[1]); r.logActual = /實際|補充|未符/.test(m[1]); cur = null; continue; }
+    if ((m = line.match(/^選填[：:]\s*(.*)$/))) {
+      for (const part of m[1].split(/[\/／]/)) {
+        const kv = part.split(/[=＝]/);
+        if (kv.length === 2 && kv[1].trim()) r.opt[kv[0].trim()] = kv[1].trim();
+      }
+      cur = null; continue;
+    }
+    if ((m = line.match(/^([一二三四五])[、.．]\s*(.*)$/))) { cur = SEC_KEYS[m[1]]; continue; }
+    if (!cur) { r.warnings.push('沒有歸類的行：' + line); continue; }
+    const item = line.replace(/^([-‐–•・*]|\d+[.、)）])\s*/, '').trim();
+    if (!item) continue;
+    if (cur === 's4' && (m = item.match(/^施工前檢查[：:]\s*(.*)$/))) { r.precheck = /未/.test(m[1]) ? '未完成' : '完成'; continue; }
+    r[cur].push(item);
+  }
+  if (!r.date) r.warnings.push('沒有日期');
+  return r;
+}
+
+function numbered(arr) { return arr.length ? arr.map((t, i) => `${i + 1}. ${t}`).join('\n') : '無'; }
+function num(v) { const n = parseFloat(String(v).replace(/[,，%]/g, '')); return isNaN(n) ? null : n; }
+
+// 依專案設定 + 日報 → 儲存格值
+function buildCells(rep, proj) {
+  const c = {};
+  const p = rep.date;
+  const start = parseDate(proj.startDate);
+  let serial = null;
+  if (p && start) serial = Math.round((p.date - start.date) / 86400000) + 1;
+  if (rep.opt['表報編號']) serial = num(rep.opt['表報編號']);
+  c.C2 = serial != null ? { n: serial } : '';
+  c.C3 = `上午：${rep.am}    下午：${rep.pm}`;
+  c.K3 = rocText(p);
+  c.N3 = p ? '星期' + WEEK[p.date.getDay()] : '';
+  c.C4 = proj.name || '';
+  c.L4 = proj.code || '';
+  c.C5 = num(proj.duration) != null ? { n: num(proj.duration) } : (proj.duration || '');
+  c.G5 = start ? rocText(start) : (proj.startDate || '');
+  const fin = parseDate(proj.finishDate);
+  c.J5 = fin ? rocText(fin) : (proj.finishDate || '');
+  c.D7 = proj.changes || '';
+  c.J7 = '原契約：\n' + (proj.amount || '');
+  c.J8 = '變更後契約：' + (proj.amountChanged ? '\n' + proj.amountChanged : '');
+  const optMap = { '累計工期': 'M5', '工期展延天數': 'G7', '展延天數': 'G7', '剩餘工期': 'M7', '預定進度': 'D8', '實際進度': 'G8', '不計工期': 'M8' };
+  for (const [k, ref] of Object.entries(optMap)) {
+    if (rep.opt[k] != null) { const n = num(rep.opt[k]); c[ref] = n != null ? { n } : rep.opt[k]; }
+    else if (!(ref in c)) c[ref] = '';
+  }
+  c.B11 = (rep.logSame ? '■' : '□') + '同廠商施工日誌(附本日廠商施工日誌影本，監造單位現場人員及主管則於該日誌簽認)';
+  c.B12 = (rep.logActual ? '■' : '□') + '實際完成項目及數量';
+  c.B13 = numbered(rep.s1);
+  c.B17 = numbered(rep.s2);
+  c.B21 = numbered(rep.s3);
+  c.B25 = `(一)施工廠商施工前檢查事項辦理情形：${rep.precheck === '完成' ? '■' : '□'}完成  ${rep.precheck === '未完成' ? '■' : '□'}未完成`;
+  c.B28 = numbered(rep.s4);
+  c.B30 = numbered(rep.s5);
+  return c;
+}
+
+// 各內文區塊：起始格、最後一列、原本總高度(pt)
+const BLOCKS = { B13: [15, 90.15], B17: [19, 59.85], B21: [23, 75.15], B28: [28, 40.5], B30: [31, 60] };
+const CHARS_PER_LINE = 52, LINE_PT = 17;
+
+function esc(s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
+function lineCount(text) {
+  let n = 0;
+  for (const l of String(text).split('\n')) {
+    let w = 0; for (const ch of l) w += ch.charCodeAt(0) > 255 ? 1 : 0.5;
+    n += Math.max(1, Math.ceil(w / CHARS_PER_LINE));
+  }
+  return n;
+}
+
+function setCell(xml, ref, val) {
+  const re = new RegExp(`<c r="${ref}"([^>]*?)(/>|>[\\s\\S]*?</c>)`);
+  const m = xml.match(re);
+  const sAttr = m ? (m[1].match(/ s="\d+"/) || [''])[0] : '';
+  let cell;
+  if (val && typeof val === 'object' && 'n' in val) cell = `<c r="${ref}"${sAttr}><v>${val.n}</v></c>`;
+  else if (val === '' || val == null) cell = `<c r="${ref}"${sAttr}/>`;
+  else cell = `<c r="${ref}"${sAttr} t="inlineStr"><is><t xml:space="preserve">${esc(val)}</t></is></c>`;
+  if (m) return xml.replace(re, cell);
+  throw new Error('範本找不到儲存格 ' + ref);
+}
+
+function setRowHeight(xml, row, ht) {
+  return xml.replace(new RegExp(`<row r="${row}"([^>]*)>`), (all, attrs) => {
+    attrs = attrs.replace(/ ht="[^"]*"/, '').replace(/ customHeight="[^"]*"/, '');
+    return `<row r="${row}"${attrs} ht="${ht.toFixed(2)}" customHeight="1">`;
+  });
+}
+
+// 把值填進範本（JSZip 物件），回傳新的 xlsx 內容
+async function fillTemplate(JSZip, templateBuf, cells) {
+  const zip = await JSZip.loadAsync(templateBuf);
+  const path = 'xl/worksheets/sheet1.xml';
+  let xml = await zip.file(path).async('string');
+  for (const [ref, v] of Object.entries(cells)) xml = setCell(xml, ref, v);
+  for (const [ref, [lastRow, totalPt]] of Object.entries(BLOCKS)) {
+    const need = lineCount(cells[ref] || '') * LINE_PT + 6;
+    if (need > totalPt) {
+      const m = xml.match(new RegExp(`<row r="${lastRow}"[^>]*? ht="([\\d.]+)"`));
+      const cur = m ? +m[1] : 20;
+      xml = setRowHeight(xml, lastRow, Math.min(409, cur + (need - totalPt)));
+    }
+  }
+  zip.file(path, xml);
+  // 讓 Excel 開檔時重新計算
+  let wb = await zip.file('xl/workbook.xml').async('string');
+  if (/<calcPr[^>]*\/>/.test(wb)) wb = wb.replace(/<calcPr([^>]*)\/>/, (a, b) => `<calcPr${b.replace(/ fullCalcOnLoad="[^"]*"/, '')} fullCalcOnLoad="1"/>`);
+  // 「欄位對照」只是說明用，產出的日誌把它隱藏，避免被印出來
+  wb = wb.replace(/<sheet [^>]*name="欄位對照"[^>]*\/>/, a => /state="/.test(a) ? a.replace(/state="[^"]*"/, 'state="hidden"') : a.replace(/\s*\/>$/, ' state="hidden"/>'));
+  zip.file('xl/workbook.xml', wb);
+  return zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' });
+}
+
+// 原始紀錄：每個項目一列
+function recordRows(rep) {
+  const date = rocText(rep.date);
+  const names = { s1: '一、施工項目及數量', s2: '二、設計圖說施工監督', s3: '三、材料查核', s4: '四、職安衛', s5: '五、其他' };
+  const rows = [];
+  if (rep.precheck) rows.push([date, names.s4, '施工前檢查：' + rep.precheck]);
+  for (const k of Object.keys(names)) for (const t of rep[k]) rows.push([date, names[k], t]);
+  return rows;
+}
+
+const Core = { parseDate, parseReport, buildCells, fillTemplate, recordRows, rocText, ymd, lineCount };
+if (typeof module !== 'undefined') module.exports = Core; else window.Core = Core;
+
+// 補登：把新內容合併進既有的當日資料
+function mergeReport(old, add) {
+  const m = JSON.parse(JSON.stringify(old));
+  for (const k of ['am', 'pm', 'precheck']) if (add[k]) m[k] = add[k];
+  m.logSame = old.logSame || add.logSame; m.logActual = old.logActual || add.logActual;
+  for (const k of ['s1', 's2', 's3', 's4', 's5']) for (const t of add[k]) if (!m[k].includes(t)) m[k].push(t);
+  m.opt = Object.assign({}, old.opt, add.opt);
+  m.date = add.date;
+  return m;
+}
+// 存檔用（日期轉成文字）與還原
+function packReport(r) { return JSON.stringify(Object.assign({}, r, { date: rocText(r.date), warnings: undefined }), null, 1); }
+function unpackReport(s) { const r = JSON.parse(s); r.date = parseDate(r.date); r.warnings = []; return r; }
+Core.mergeReport = mergeReport; Core.packReport = packReport; Core.unpackReport = unpackReport;
+
+</script>
+<script>
+// ===== 查驗表單：通用解析與填表（Word .docx / Excel .xlsx）=====
+(function () {
+const W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
+const S = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
+const norm = s => String(s || '').replace(/[\s　：:]/g, '');
+const kids = (el, ns, name) => Array.from(el.childNodes).filter(n => n.nodeType === 1 && n.namespaceURI === ns && n.localName === name);
+const desc = (el, ns, name) => Array.from(el.getElementsByTagNameNS(ns, name));
+
+// ---- 解析表單區塊 ----
+// 【施工查驗】或【材料抽驗】
+// 專案：/ 表單：/ 日期：/ 位置：
+// 欄位｜標籤=內容
+// 項目｜項目名稱｜欄名=內容｜欄名=內容
+// 內容中的 ⏎ 代表換行
+function parseFormBlock(type, text) {
+  const f = { type, project: '', form: '', date: null, place: '', fields: [], items: [], photos: [], warnings: [] };
+  const val = v => v.replace(/⏎/g, '\n').trim();
+  for (const raw of String(text).split(/\r?\n/)) {
+    const line = raw.trim(); let m;
+    if (!line) continue;
+    if ((m = line.match(/^專案[：:]\s*(.*)$/))) { f.project = m[1].trim(); continue; }
+    if ((m = line.match(/^表單[：:]\s*(.*)$/))) { f.form = m[1].trim().replace(/\.(docx|xlsx)$/i, ''); continue; }
+    if ((m = line.match(/^日期[：:]\s*(.*)$/))) { f.date = Core.parseDate(m[1]); if (!f.date) f.warnings.push('日期看不懂：' + m[1]); continue; }
+    if ((m = line.match(/^位置[：:]\s*(.*)$/))) { f.place = m[1].trim(); continue; }
+    if ((m = line.match(/^分類[：:]\s*(.*)$/))) { f.category = m[1].trim(); continue; }
+    const parts = line.split(/[｜|]/);
+    if (parts[0] === '照片' && parts.length >= 2) {
+      const ph = { desc: '', place: '' };
+      for (const p of parts.slice(1)) {
+        const m2 = p.match(/^\s*(說明|地點)\s*[=＝](.*)$/);
+        if (m2) ph[m2[1] === '說明' ? 'desc' : 'place'] = val(m2[2]); else ph.desc = val(p);
+      }
+      f.photos.push(ph); continue;
+    }
+    if (parts[0] === '欄位' && parts.length >= 2) {
+      const kv = parts.slice(1).join('｜'); const i = kv.search(/[=＝]/);
+      if (i < 0) { f.warnings.push('欄位格式不對：' + line); continue; }
+      f.fields.push({ label: kv.slice(0, i).trim(), value: val(kv.slice(i + 1)) }); continue;
+    }
+    if (parts[0] === '項目' && parts.length >= 3) {
+      const it = { label: parts[1].trim(), cols: [] };
+      for (const p of parts.slice(2)) { const i = p.search(/[=＝]/); if (i < 0) { f.warnings.push(`「${it.label}」有一段沒有「欄名=」：${p}`); continue; } it.cols.push({ header: p.slice(0, i).trim(), value: val(p.slice(i + 1)) }); }
+      f.items.push(it); continue;
+    }
+    f.warnings.push('沒有歸類的行：' + line);
+  }
+  if (!f.form) f.warnings.push('沒有寫「表單：」');
+  if (!f.date) f.warnings.push('沒有日期');
+  return f;
+}
+
+// 把貼上的文字切成各個【區塊】
+function splitBlocks(text) {
+  const blocks = []; let cur = null;
+  for (const line of String(text).split(/\r?\n/)) {
+    const m = line.trim().match(/^【(.+?)】$/);
+    if (m) { cur = { type: m[1].trim(), lines: [] }; blocks.push(cur); continue; }
+    if (!cur) { cur = { type: '監造日報', lines: [] }; blocks.push(cur); }
+    cur.lines.push(line);
+  }
+  return blocks.map(b => ({ type: b.type, text: b.lines.join('\n') })).filter(b => b.text.trim());
+}
+
+// ---- Word ----
+function wText(el) { return desc(el, W, 't').map(t => t.textContent).join(''); }
+function wSetCell(doc, tc, value) {
+  const ps = kids(tc, W, 'p');
+  const p0 = ps[0];
+  const pPr = p0 && kids(p0, W, 'pPr')[0];
+  const r0 = p0 && desc(p0, W, 'r')[0];
+  let rPr = r0 && kids(r0, W, 'rPr')[0];
+  if (!rPr && pPr) { const m = kids(pPr, W, 'rPr')[0]; if (m) { rPr = doc.createElementNS(W, 'w:rPr'); Array.from(m.childNodes).forEach(n => rPr.appendChild(n.cloneNode(true))); } }
+  ps.forEach(p => tc.removeChild(p));
+  for (const line of String(value).split('\n')) {
+    const p = doc.createElementNS(W, 'w:p');
+    if (pPr) p.appendChild(pPr.cloneNode(true));
+    const r = doc.createElementNS(W, 'w:r');
+    if (rPr) r.appendChild(rPr.cloneNode(true));
+    const t = doc.createElementNS(W, 'w:t'); t.setAttribute('xml:space', 'preserve'); t.textContent = line;
+    r.appendChild(t); p.appendChild(r); tc.appendChild(p);
+  }
+}
+function wAppendPara(doc, p, value) {
+  const runs = desc(p, W, 'r'); const last = runs[runs.length - 1];
+  const r = doc.createElementNS(W, 'w:r');
+  const rPr = last && kids(last, W, 'rPr')[0]; if (rPr) r.appendChild(rPr.cloneNode(true));
+  const t = doc.createElementNS(W, 'w:t'); t.setAttribute('xml:space', 'preserve'); t.textContent = value;
+  r.appendChild(t); p.appendChild(r);
+}
+// 每列的儲存格加上「格線欄位」位置（考慮合併欄）
+function wRows(tbl) {
+  return kids(tbl, W, 'tr').map(tr => {
+    let col = 0;
+    return kids(tr, W, 'tc').map(tc => {
+      const pr = kids(tc, W, 'tcPr')[0]; const gs = pr && kids(pr, W, 'gridSpan')[0];
+      const span = gs ? +gs.getAttributeNS(W, 'val') || +gs.getAttribute('w:val') || 1 : 1;
+      const c = { tc, col, span, text: wText(tc) }; col += span; return c;
+    });
+  });
+}
+async function fillDocx(JSZip, Parser, Serializer, buf, f) {
+  const zip = await JSZip.loadAsync(buf);
+  const doc = new Parser().parseFromString(await zip.file('word/document.xml').async('string'), 'application/xml');
+  const missing = [];
+  const tables = desc(doc, W, 'tbl').map(wRows);
+  // 欄位
+  for (const fd of f.fields) {
+    const key = norm(fd.label); let done = false;
+    for (const rows of tables) {
+      for (const row of rows) {
+        const i = row.findIndex(c => norm(c.text) === key);
+        if (i >= 0) { if (row[i + 1]) wSetCell(doc, row[i + 1].tc, fd.value); else wSetCell(doc, row[i].tc, row[i].text + fd.value); done = true; break; }
+        const j = row.findIndex(c => norm(c.text).startsWith(key) && /[：:]/.test(c.text));
+        if (j >= 0) { wSetCell(doc, row[j].tc, row[j].text.replace(/([：:]).*$/s, '$1') + fd.value); done = true; break; }
+      }
+      if (done) break;
+    }
+    if (!done) {
+      const p = desc(doc, W, 'p').find(p => p.parentNode.localName !== 'tc' && norm(wText(p)).startsWith(key));
+      if (p) { wAppendPara(doc, p, fd.value); done = true; }
+    }
+    if (!done) missing.push('欄位：' + fd.label);
+  }
+  // 項目
+  for (const it of f.items) {
+    const key = norm(it.label); let done = false;
+    for (const rows of tables) {
+      for (let ri = 0; ri < rows.length && !done; ri++) {
+        const row = rows[ri];
+        if (!row.some(c => norm(c.text) === key)) continue;
+        for (const col of it.cols) {
+          // 往上找含有此欄名的表頭列
+          let hc = null;
+          for (let h = ri - 1; h >= 0 && !hc; h--) hc = rows[h].find(c => norm(c.text) === norm(col.header));
+          const target = hc && row.find(c => c.col <= hc.col && hc.col < c.col + c.span);
+          if (target) wSetCell(doc, target.tc, col.value); else missing.push(`「${it.label}」的欄位：${col.header}`);
+        }
+        done = true;
+      }
+      if (done) break;
+    }
+    if (!done) missing.push('項目：' + it.label);
+  }
+  zip.file('word/document.xml', new Serializer().serializeToString(doc));
+  return { data: await zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' }), missing };
+}
+
+// ---- Excel ----
+const colNum = s => s.split('').reduce((n, ch) => n * 26 + ch.charCodeAt(0) - 64, 0);
+const colStr = n => { let s = ''; while (n > 0) { const m = (n - 1) % 26; s = String.fromCharCode(65 + m) + s; n = (n - m - 1) / 26; } return s; };
+const splitRef = r => { const m = r.match(/^([A-Z]+)(\d+)$/); return [colNum(m[1]), +m[2]]; };
+async function fillXlsx(JSZip, Parser, Serializer, buf, f) {
+  const zip = await JSZip.loadAsync(buf);
+  const P = new Parser();
+  const wb = P.parseFromString(await zip.file('xl/workbook.xml').async('string'), 'application/xml');
+  const rels = P.parseFromString(await zip.file('xl/_rels/workbook.xml.rels').async('string'), 'application/xml');
+  const first = desc(wb, S, 'sheet').find(s => s.getAttribute('state') !== 'hidden');
+  const rid = first.getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships', 'id') || first.getAttribute('r:id');
+  const target = Array.from(rels.getElementsByTagName('Relationship')).find(r => r.getAttribute('Id') === rid).getAttribute('Target');
+  const path = target.startsWith('/') ? target.slice(1) : 'xl/' + target.replace(/^\.\//, '');
+  const sheet = P.parseFromString(await zip.file(path).async('string'), 'application/xml');
+  let sst = [];
+  if (zip.file('xl/sharedStrings.xml')) {
+    const sd = P.parseFromString(await zip.file('xl/sharedStrings.xml').async('string'), 'application/xml');
+    sst = desc(sd, S, 'si').map(si => desc(si, S, 't').map(t => t.textContent).join(''));
+  }
+  const merges = desc(sheet, S, 'mergeCell').map(m => { const [a, b] = m.getAttribute('ref').split(':'); const [c1, r1] = splitRef(a), [c2, r2] = splitRef(b); return { c1, r1, c2, r2 }; });
+  const mergeOf = (c, r) => merges.find(m => c >= m.c1 && c <= m.c2 && r >= m.r1 && r <= m.r2);
+  const cells = {}; let maxCol = 1;
+  for (const c of desc(sheet, S, 'c')) {
+    const ref = c.getAttribute('r'); const [cn] = splitRef(ref); maxCol = Math.max(maxCol, cn);
+    const t = c.getAttribute('t'); const v = kids(c, S, 'v')[0];
+    let text = '';
+    if (t === 's' && v) text = sst[+v.textContent] || '';
+    else if (t === 'inlineStr') text = desc(c, S, 't').map(x => x.textContent).join('');
+    else if (v) text = v.textContent;
+    cells[ref] = { el: c, text };
+  }
+  const textAt = (c, r) => (cells[colStr(c) + r] || {}).text || '';
+  function setXCell(c, r, value) {
+    const ref = colStr(c) + r; let el = cells[ref] && cells[ref].el;
+    if (!el) {
+      let row = desc(sheet, S, 'row').find(x => +x.getAttribute('r') === r);
+      el = sheet.createElementNS(S, 'c'); el.setAttribute('r', ref);
+      const after = kids(row, S, 'c').find(x => splitRef(x.getAttribute('r'))[0] > c);
+      row.insertBefore(el, after || null);
+    }
+    while (el.firstChild) el.removeChild(el.firstChild);
+    el.setAttribute('t', 'inlineStr');
+    const is = sheet.createElementNS(S, 'is'), t = sheet.createElementNS(S, 't');
+    t.setAttribute('xml:space', 'preserve'); t.textContent = value; is.appendChild(t); el.appendChild(is);
+    if (/\n/.test(value)) wrapStyle(el);
+    cells[ref] = { el, text: value };
+  }
+  // 多行內容要自動換行：複製原樣式並開啟「自動換行」
+  const stylesDoc = zip.file('xl/styles.xml') ? P.parseFromString(await zip.file('xl/styles.xml').async('string'), 'application/xml') : null;
+  const wrapCache = {};
+  function wrapStyle(el) {
+    if (!stylesDoc) return;
+    const s0 = +(el.getAttribute('s') || 0);
+    if (wrapCache[s0] == null) {
+      const xfs = desc(stylesDoc, S, 'cellXfs')[0]; const list = kids(xfs, S, 'xf'); const xf = list[s0];
+      const al = xf && kids(xf, S, 'alignment')[0];
+      if (al && al.getAttribute('wrapText') === '1') wrapCache[s0] = s0;
+      else {
+        const nx = xf ? xf.cloneNode(true) : stylesDoc.createElementNS(S, 'xf');
+        let a = kids(nx, S, 'alignment')[0];
+        if (!a) { a = stylesDoc.createElementNS(S, 'alignment'); nx.insertBefore(a, nx.firstChild); }
+        a.setAttribute('wrapText', '1'); if (!a.getAttribute('vertical')) a.setAttribute('vertical', 'center');
+        nx.setAttribute('applyAlignment', '1');
+        xfs.appendChild(nx); xfs.setAttribute('count', String(list.length + 1));
+        wrapCache[s0] = list.length;
+      }
+    }
+    el.setAttribute('s', String(wrapCache[s0]));
+  }
+  const missing = [];
+  const all = Object.keys(cells).map(ref => { const [c, r] = splitRef(ref); return { c, r, text: cells[ref].text }; });
+  for (const fd of f.fields) {
+    const key = norm(fd.label);
+    const hit = all.find(x => norm(x.text) === key) || all.find(x => norm(x.text).startsWith(key) && /[：:]/.test(x.text));
+    if (!hit) { missing.push('欄位：' + fd.label); continue; }
+    const m = mergeOf(hit.c, hit.r); const next = (m ? m.c2 : hit.c) + 1;
+    if (norm(hit.text) === key && next <= maxCol) setXCell(next, hit.r, fd.value);
+    else setXCell(hit.c, hit.r, (/[：:]/.test(hit.text) ? hit.text.replace(/([：:]).*$/s, '$1') : hit.text + '：') + fd.value);
+  }
+  for (const it of f.items) {
+    const key = norm(it.label);
+    const hit = all.find(x => norm(x.text) === key);
+    if (!hit) { missing.push('項目：' + it.label); continue; }
+    for (const col of it.cols) {
+      const hk = norm(col.header);
+      const h = all.filter(x => x.r < hit.r && norm(x.text) === hk).sort((a, b) => b.r - a.r)[0];
+      if (h) setXCell(h.c, hit.r, col.value); else missing.push(`「${it.label}」的欄位：${col.header}`);
+    }
+  }
+  zip.file(path, new Serializer().serializeToString(sheet));
+  if (stylesDoc && Object.keys(wrapCache).length) zip.file('xl/styles.xml', new Serializer().serializeToString(stylesDoc));
+  return { data: await zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' }), missing };
+}
+
+function fillForm(JSZip, Parser, Serializer, buf, ext, f) {
+  return ext === 'docx' ? fillDocx(JSZip, Parser, Serializer, buf, f) : fillXlsx(JSZip, Parser, Serializer, buf, f);
+}
+// 存檔用的項目分類：有寫「分類：」就用它，否則由表單名稱推出（去掉版本編號、_公版、…紀錄表）
+function categoryOf(f) {
+  if (f.category) return f.category;
+  let n = String(f.form || f.type || '其他').trim();
+  for (let i = 0; i < 3; i++) n = n.replace(/[-_－—]\s*(\d+(\/\d+)?|公版)\s*$/, '').trim();
+  const short = n.replace(/(施工抽查|施工查驗|材料品質抽驗|材料抽驗|品質抽驗|抽驗|抽查|查驗|檢查|檢驗)?(紀錄表|記錄表|紀錄|記錄|表)$/, '').trim();
+  return short || n;
+}
+const Forms = { parseFormBlock, splitBlocks, fillForm, categoryOf };
+if (typeof module !== 'undefined') module.exports = Forms; else window.Forms = Forms;
+})();
+
+</script>
+<script>
+// ===== 查驗照片紀錄（Word）— 沿用「工程照片產生器」的 A4 版面 =====
+(function () {
+const SIZES = { title: 20, label: 12, text: 13, remark: 12 };
+const DEFAULT_REMARK = '本件業經核對無誤並符合契約規範規定，如有偽造文書情事，均由文件上公司及其簽名人員負刑責及民事上所有責任。';
+const PHOTO_DPI = 220;
+const twips = mm => Math.round(mm * 1440 / 25.4);
+const px2mm = px => px * 25.4 / 96;
+const esc = s => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+
+function rocDate(p) { return p ? `${p.roc}年${String(p.m).padStart(2, '0')}月${String(p.d).padStart(2, '0')}日` : ''; }
+
+// 版面尺寸（與工程照片產生器相同的算法）
+function layout(perPage, signatures) {
+  const columns = perPage / 2;
+  const width = columns === 1 ? 180 : 89;
+  const labelWidth = Math.max(17, px2mm(SIZES.label) * 2.6);
+  const lineHeight = Math.max(6, px2mm(Math.max(SIZES.text, SIZES.label)) * 1.4);
+  // 預留約 2 公分餘裕，避免 Word 用微軟正黑體排版時把頁尾擠到下一頁
+  const slotHeight = signatures ? 110 : 116;
+  return { columns, width, labelWidth, lineHeight, slotHeight };
+}
+function descHeight(text, L) {
+  const charMm = px2mm(SIZES.text), avail = L.width - L.labelWidth - 3;
+  let lines = 0;
+  for (const line of String(text || '').split('\n')) {
+    let w = 0; for (const ch of line) w += ch.charCodeAt(0) > 255 ? charMm : charMm * 0.55;
+    lines += Math.max(1, Math.ceil(w / avail));
+  }
+  const h = lines * charMm * 1.33 + 2;
+  return Math.min(44, Math.max(Math.max(12, L.lineHeight * 1.5), h));
+}
+// 照片在格子裡的最大尺寸（mm）：給瀏覽器先縮圖用
+function photoBox(perPage, signatures, text) {
+  const L = layout(perPage, signatures);
+  return { w: L.width - 3, h: L.slotHeight - 2 * L.lineHeight - descHeight(text, L) - 3, dpi: PHOTO_DPI };
+}
+
+const para = (align, pageBreak, heightMm, runs) =>
+  `<w:p><w:pPr>${pageBreak ? '<w:pageBreakBefore/>' : ''}<w:spacing w:before="0" w:after="0"${heightMm > 0 ? ` w:line="${twips(heightMm)}" w:lineRule="exact"` : ''}/><w:jc w:val="${align}"/></w:pPr>${runs}</w:p>`;
+function text(value, size, align, bold = false, pageBreak = false, heightMm = 0) {
+  const lines = String(value).replace(/\r\n?/g, '\n').split('\n').map(l => `<w:t xml:space="preserve">${esc(l)}</w:t>`).join('<w:br/>');
+  const run = `<w:r><w:rPr><w:rFonts w:ascii="Microsoft JhengHei" w:hAnsi="Microsoft JhengHei" w:eastAsia="Microsoft JhengHei"/>${bold ? '<w:b/>' : ''}<w:sz w:val="${Math.round(size * 1.5)}"/></w:rPr>${lines}</w:r>`;
+  return para(align, pageBreak, heightMm, run);
+}
+const dim = (name, w) => `<w:${name} w:w="${w}" w:type="dxa"/>`;
+const row = (mm, cells) => `<w:tr><w:trPr><w:cantSplit/><w:trHeight w:val="${twips(mm)}" w:hRule="exact"/></w:trPr>${cells.join('')}</w:tr>`;
+function cell(width, span, content, border, shade, top) {
+  const b = ['top', 'left', 'bottom', 'right'].map(e => `<w:${e} w:val="${border ? 'single' : 'nil'}" w:sz="4"/>`).join('');
+  return `<w:tc><w:tcPr>${dim('tcW', width)}${span > 1 ? `<w:gridSpan w:val="${span}"/>` : ''}<w:tcBorders>${b}</w:tcBorders>${shade ? '<w:shd w:val="clear" w:fill="F5F5F5"/>' : ''}<w:vAlign w:val="${top ? 'top' : 'center'}"/></w:tcPr>${content || text('', 8, 'left')}</w:tc>`;
+}
+const gridCol = w => `<w:gridCol w:w="${w}"/>`;
+function image(rid, id, wPx, hPx, maxW, maxH) {
+  const scale = Math.min(maxW / wPx, maxH / hPx);
+  const cx = Math.max(1, Math.floor(wPx * scale * 36000)), cy = Math.max(1, Math.floor(hPx * scale * 36000));
+  const pic = `<pic:pic><pic:nvPicPr><pic:cNvPr id="${id}" name="Photo ${id}"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="${rid}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic>`;
+  const run = `<w:r><w:drawing><wp:inline><wp:extent cx="${cx}" cy="${cy}"/><wp:docPr id="${id}" name="Photo ${id}"/><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">${pic}</a:graphicData></a:graphic></wp:inline></w:drawing></w:r>`;
+  return para('center', false, 0, run).replace('</w:pPr>', '<w:rPr><w:sz w:val="2"/></w:rPr></w:pPr>');
+}
+
+// opts: { title, remark, signatures, perPage(4|2), slots:[{ jpeg, w, h, date, place, desc }] }
+async function buildPhotoDocx(JSZip, opts) {
+  const perPage = opts.perPage === 2 ? 2 : 4, sig = !!opts.signatures;
+  const L = layout(perPage, sig);
+  const labelTw = twips(L.labelWidth), cellTw = twips(L.width), contentTw = cellTw - labelTw, gapTw = twips(180) - 2 * cellTw;
+  const slots = opts.slots.slice();
+  const pages = Math.max(1, Math.ceil(slots.length / perPage));
+  while (slots.length < pages * perPage) slots.push({});
+  const zip = new JSZip(); const rels = []; let body = '';
+  for (let page = 0; page < pages; page++) {
+    body += text(opts.title, SIZES.title, 'center', true, page > 0, 10);
+    let grid = gridCol(labelTw) + gridCol(contentTw);
+    if (L.columns === 2) grid += gridCol(gapTw) + gridCol(labelTw) + gridCol(contentTw);
+    let tbl = `<w:tbl><w:tblPr>${dim('tblW', twips(180))}<w:tblLayout w:type="fixed"/><w:tblCellMar>${dim('top', 0)}${dim('left', twips(1))}${dim('bottom', 0)}${dim('right', twips(1))}</w:tblCellMar></w:tblPr><w:tblGrid>${grid}</w:tblGrid>`;
+    for (let r = 0; r < 2; r++) {
+      const start = page * perPage + r * L.columns;
+      let details = 0;
+      for (let c = 0; c < L.columns; c++) details = Math.max(details, descHeight(slots[start + c].desc, L));
+      const photoH = L.slotHeight - 2 * L.lineHeight - details;
+      if (r > 0) tbl += row(2, [cell(twips(180), L.columns === 1 ? 2 : 5, null, false, false, false)]);
+      let cells = [];
+      for (let c = 0; c < L.columns; c++) {
+        if (c > 0) cells.push(cell(gapTw, 1, null, false, false, false));
+        const i = start + c, s = slots[i];
+        let content;
+        if (s.jpeg) {
+          const rid = 'rIdP' + (i + 1); rels.push(`<Relationship Id="${rid}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/photo${i + 1}.jpg"/>`);
+          zip.file(`word/media/photo${i + 1}.jpg`, s.jpeg, { compression: 'STORE' });
+          content = image(rid, i + 1, s.w, s.h, L.width - 3, photoH - 3);
+        } else content = text('空白（無照片）', SIZES.text, 'center');
+        cells.push(cell(cellTw, 2, content, true, false, false));
+      }
+      tbl += row(photoH, cells);
+      const labels = ['日期', '地點', '說明'];
+      for (let f = 0; f < 3; f++) {
+        cells = [];
+        for (let c = 0; c < L.columns; c++) {
+          if (c > 0) cells.push(cell(gapTw, 1, null, false, false, false));
+          const s = slots[start + c];
+          const v = f === 0 ? s.date : f === 1 ? s.place : s.desc;
+          cells.push(cell(labelTw, 1, text(labels[f], SIZES.label, 'center', true), true, true, false));
+          cells.push(cell(contentTw, 1, text(v || '', SIZES.text, 'left'), true, false, false));
+        }
+        tbl += row(f === 2 ? details : L.lineHeight, cells);
+      }
+    }
+    body += tbl + '</w:tbl>';
+    body += text('', 8, 'left', false, false, 1);
+    const w = twips(180), half = Math.floor(w / 2), rs = SIZES.remark;
+    let foot = `<w:tbl><w:tblPr>${dim('tblW', w)}<w:tblLayout w:type="fixed"/></w:tblPr><w:tblGrid>${gridCol(half)}${gridCol(w - half)}</w:tblGrid>`;
+    foot += row(13, [cell(w, 2, text('備註：' + (opts.remark == null ? DEFAULT_REMARK : opts.remark), rs, 'left'), false, false, true)]);
+    if (sig) {
+      const signature = label => text(label + ' ', Math.min(16, rs), 'left')
+        .replace('<w:spacing', `<w:tabs><w:tab w:val="right" w:leader="underscore" w:pos="${twips(83)}"/></w:tabs><w:spacing`)
+        .replace('</w:t></w:r>', '</w:t><w:tab/></w:r>');
+      foot += row(9, [cell(half, 1, signature('監造單位填表人：'), false, false, false), cell(w - half, 1, signature('監造單位主管：'), false, false, false)]);
+    }
+    foot += row(7, [cell(w, 2, text(`第 ${page + 1} 頁`, Math.min(16, rs), 'center'), false, false, false)]);
+    body += foot + '</w:tbl>';
+  }
+  body += text('', 2, 'left', false, false, 0.5);   // 文件最後一定要有段落，設成極小避免多出空白頁
+  body += `<w:sectPr><w:pgSz w:w="${twips(210)}" w:h="${twips(297)}"/><w:pgMar w:top="${twips(9)}" w:bottom="${twips(5)}" w:left="${twips(15)}" w:right="${twips(15)}" w:header="0" w:footer="0" w:gutter="0"/></w:sectPr>`;
+  const doc = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><w:body>${body}</w:body></w:document>`;
+  zip.file('[Content_Types].xml', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="jpg" ContentType="image/jpeg"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>');
+  zip.file('_rels/.rels', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>');
+  zip.file('word/_rels/document.xml.rels', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${rels.join('')}</Relationships>`);
+  zip.file('word/document.xml', doc);
+  return zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' });
+}
+
+// 瀏覽器：讀照片（自動轉正）、縮到列印所需解析度、轉成 JPEG
+async function preparePhoto(file, box) {
+  const bmp = await createImageBitmap(file, { imageOrientation: 'from-image' });
+  const scale = Math.min(box.w / bmp.width, box.h / bmp.height);
+  const w = Math.min(bmp.width, Math.max(1, Math.round(bmp.width * scale / 25.4 * box.dpi)));
+  const h = Math.max(1, Math.round(bmp.height * w / bmp.width));
+  const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
+  const g = cv.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, w, h); g.imageSmoothingQuality = 'high'; g.drawImage(bmp, 0, 0, w, h);
+  bmp.close && bmp.close();
+  const blob = await new Promise(r => cv.toBlob(r, 'image/jpeg', 0.88));
+  return { jpeg: new Uint8Array(await blob.arrayBuffer()), w, h };
+}
+
+const Photos = { buildPhotoDocx, preparePhoto, photoBox, rocDate, DEFAULT_REMARK };
+if (typeof module !== 'undefined') module.exports = Photos; else window.Photos = Photos;
+})();
+
+</script>
+<script>
+// ===== 管制總表：依「項次」更新既有列（材料送審、材料檢試驗）=====
+(function () {
+const S = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
+const RNS = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+const norm = s => String(s || '').replace(/[\s　：:()（）]/g, '');
+const kids = (el, name) => Array.from(el.childNodes).filter(n => n.nodeType === 1 && n.localName === name);
+const desc = (el, name) => Array.from(el.getElementsByTagNameNS(S, name));
+const colNum = s => s.split('').reduce((n, ch) => n * 26 + ch.charCodeAt(0) - 64, 0);
+const colStr = n => { let s = ''; while (n > 0) { const m = (n - 1) % 26; s = String.fromCharCode(65 + m) + s; n = (n - m - 1) / 26; } return s; };
+const squash = s => String(s || '').replace(/\s/g, '');
+// ---- 日期：115.1.6、115.01.06、1150106 視為同一天 ----
+const DATE_RE = /(?<!\d)(\d{2,3})[.／\/](\d{1,2})[.／\/](\d{1,2})(?!\d)|(?<![\d.])(1\d{2})(\d{2})(\d{2})(?![\d.])/g;
+function canonDates(t) { return String(t).replace(DATE_RE, (all, y, m, d, y2, m2, d2) => `${+(y || y2)}.${String(+(m || m2)).padStart(2, '0')}.${String(+(d || d2)).padStart(2, '0')}`); }
+// 新內容的日期改成和格子裡原本一樣的寫法（115.01.06／115.1.6／1150106）
+function restyleDates(value, before) {
+  const s = String(before || '');
+  let style = null;
+  if (/(?<!\d)\d{2,3}\.\d{2}\.\d{2}(?!\d)/.test(s)) style = 'pad';
+  else if (/(?<!\d)\d{2,3}\.\d{1,2}\.\d{1,2}(?!\d)/.test(s)) style = 'plain';
+  else if (/(?<![\d.])1\d{6}(?![\d.])/.test(s)) style = 'compact';
+  if (!style) return value;
+  return String(value).replace(DATE_RE, (all, y, m, d, y2, m2, d2) => {
+    const Y = +(y || y2), M = +(m || m2), D = +(d || d2), p = n => String(n).padStart(2, '0');
+    return style === 'pad' ? `${Y}.${p(M)}.${p(D)}` : style === 'plain' ? `${Y}.${M}.${D}` : `${Y}${p(M)}${p(D)}`;
+  });
+}
+const lineKey = l => squash(canonDates(l));
+// 只留下格子裡還沒有的行
+function newLines(before, value) {
+  const have = new Set(String(before || '').split('\n').map(lineKey));
+  return String(value).split('\n').filter(l => l.trim() && !have.has(lineKey(l)));
+}
+const isHead = l => /^\s*\d{1,2}[.．、]\s*[^\d\s]/.test(l);
+const isFooter = l => /^\s*[*＊×xX]\s*[\d.]+\s*[mM公]/.test(l);   // 例如「*4M」：永遠留在最後
+// 「114.02.10(5支*4M)」這種單行寫法，改成「114.02.10(5支)」＋最後一行「*4M」
+function splitInlineFactor(lines) {
+  if (lines.some(isFooter)) return lines;
+  let factor = null;
+  const out = lines.map(l => l.replace(/\((\d+(?:\.\d+)?)\s*支\s*[*＊×]\s*([\d.]+)\s*[mM]\)/, (a, n, f) => { factor = factor || f; return `(${n}支)`; }));
+  return factor ? [...out, `*${factor}M`] : lines;
+}
+// 追加：插在指定段落（或整格）最後、「*4M」這種結尾行之前；已有的行不重複
+function appendText(before, value, section) {
+  const add = newLines(before, value);
+  if (!add.length) return before;
+  if (!String(before || '').trim()) return (section ? section + '\n' : '') + add.join('\n');
+  let lines = String(before).replace(/\s+$/, '').split('\n');
+  if (add.some(l => /\(\s*\d+(?:\.\d+)?\s*支/.test(l))) lines = splitInlineFactor(lines);
+  const fIdx = lines.findIndex(isFooter); const limit = fIdx >= 0 ? fIdx : lines.length;
+  let start = 0, end = limit;
+  if (section) {
+    const title = squash(section.replace(/^\s*\d{1,2}[.．、]\s*/, '')), key2 = title.slice(0, 2);
+    const idx = lines.findIndex(l => isHead(l) && squash(l.replace(/^\s*\d{1,2}[.．、]\s*/, '')).startsWith(key2));
+    if (idx < 0) { lines.splice(limit, 0, section, ...add); return lines.join('\n'); }
+    start = idx + 1; end = start; while (end < limit && !isHead(lines[end])) end++;
+  }
+  while (end > start && !lines[end - 1].trim()) end--;
+  lines.splice(end, 0, ...add);
+  return lines.join('\n');
+}
+// 會同人員「進場:日期 日期⏎廠商:…⏎監造:…」這種寫法：日期補進進場那幾行，人名沒有才加
+function mergeEscort(before, value) {
+  const lines = String(before).replace(/\s+$/, '').split('\n');
+  const vi = String(value).split('\n');
+  const dates = (canonDates(vi[0]).match(/\d{2,3}\.\d{2}\.\d{2}/g) || []).map(d => restyleDates(d, before));
+  const haveDates = new Set((canonDates(before).match(/\d{2,3}\.\d{2}\.\d{2}/g) || []));
+  const add = dates.filter(d => !haveDates.has(canonDates(d)));
+  const start = lines.findIndex(l => /^\s*進場\s*[:：]/.test(l));
+  let end = start + 1; while (end < lines.length && !/^\s*[^\d\s][^:：]*[:：]/.test(lines[end])) end++;
+  // 進場區塊：一行放兩個日期
+  if (add.length) {
+    const last = lines[end - 1];
+    const cnt = (last.match(/\d{2,3}\.\d{1,2}\.\d{1,2}|1\d{6}/g) || []).length;
+    let queue = add.slice();
+    if (cnt === 1) { lines[end - 1] = last.replace(/\s+$/, '') + ' ' + queue.shift(); }
+    const indent = '     ';
+    const extra = []; while (queue.length) extra.push(indent + queue.splice(0, 2).join(' '));
+    lines.splice(end, 0, ...extra);
+  }
+  for (const v of vi.slice(1)) {
+    const m = v.match(/^\s*(廠商|監造)\s*[-－:：]\s*(.+)$/); if (!m) continue;
+    const li = lines.findIndex(l => new RegExp('^\\s*' + m[1] + '\\s*[:：]').test(l));
+    const names = m[2].split(/[、,，]/).map(x => x.trim()).filter(Boolean);
+    if (li < 0) { lines.push(`${m[1]}:${names.join('、')}`); continue; }
+    for (const n of names) if (!lines[li].includes(n)) lines[li] = lines[li].replace(/\s+$/, '') + '、' + n;
+  }
+  return lines.join('\n');
+}
+const AUTO_SUM = [['抽樣數量', '累積抽樣數量'], ['進場數量', '累積進場數量']];
+const fmtNum = n => String(Math.round(n * 1000) / 1000);
+// 把「115.3.2:1⏎115.12.15:2」或「1(座)」這種內容加總
+function sumQty(text) {
+  let sum = 0, unit = '', any = false;
+  for (const raw of String(text || '').split('\n')) {
+    const line = raw.trim(); if (!line) continue;
+    const i = Math.max(line.lastIndexOf(':'), line.lastIndexOf('：'));
+    const part = i >= 0 ? line.slice(i + 1) : line;
+    const p2 = part.replace(/(\d),(?=\d{3})/g, '$1');
+    if (i < 0 && /^\s*(\d{6,7}|\d{2,3}[.／\/]\d{1,2}[.／\/]\d{1,2})\s*$/.test(p2)) return { error: line };
+    const m = p2.match(/^\s*(\d+(?:\.\d+)?)\s*(.*)$/);
+    if (!m) return { error: line };
+    sum += +m[1]; any = true; if (!unit && m[2]) unit = m[2].trim();
+  }
+  return any ? { sum, unit } : { sum: 0, unit: '' };
+}
+const splitRef = r => { const m = r.match(/^([A-Z]+)(\d+)$/); return [colNum(m[1]), +m[2]]; };
+
+// 【管制總表】
+// 專案：/ 總表：工作表名稱 / 項次：1-1-3 / 名稱：（核對用，可省略）
+// 設定｜欄名=內容      （取代整格）
+// 追加｜欄名=內容      （接在原內容下一行）
+function parseControlBlock(text) {
+  const b = { project: '', sheet: '', key: '', name: '', ops: [], warnings: [] };
+  for (const raw of String(text).split(/\r?\n/)) {
+    const line = raw.trim(); let m;
+    if (!line) continue;
+    if ((m = line.match(/^專案[：:]\s*(.*)$/))) { b.project = m[1].trim(); continue; }
+    if ((m = line.match(/^總表[：:]\s*(.*)$/))) { b.sheet = m[1].trim(); continue; }
+    if ((m = line.match(/^項次[：:]\s*(.*)$/))) { b.key = m[1].trim(); continue; }
+    if ((m = line.match(/^名稱[：:]\s*(.*)$/))) { b.name = m[1].trim(); continue; }
+    const parts = line.split(/[｜|]/);
+    if ((parts[0] === '設定' || parts[0] === '追加') && parts.length >= 2) {
+      let section = '';
+      const rest = parts.slice(1).filter(p => { const m2 = p.match(/^\s*段落\s*[=＝](.*)$/); if (m2) { section = m2[1].trim(); return false; } return true; });
+      const kv = rest.join('｜'); const i = kv.search(/[=＝]/);
+      if (i < 0) { b.warnings.push('格式不對：' + line); continue; }
+      b.ops.push({ mode: parts[0], header: kv.slice(0, i).trim(), value: kv.slice(i + 1).replace(/⏎/g, '\n').trim(), section });
+      continue;
+    }
+    b.warnings.push('沒有歸類的行：' + line);
+  }
+  if (!b.sheet) b.warnings.push('沒有寫「總表：」');
+  if (!b.key) b.warnings.push('沒有寫「項次：」');
+  return b;
+}
+
+// 讀取活頁簿：列出工作表名稱
+async function sheetNames(JSZip, Parser, buf) {
+  const zip = await JSZip.loadAsync(buf);
+  const wb = new Parser().parseFromString(await zip.file('xl/workbook.xml').async('string'), 'application/xml');
+  return desc(wb, 'sheet').map(s => s.getAttribute('name'));
+}
+
+// 對一個活頁簿套用多個區塊；回傳 { data, results:[{block, changes, missing}] }
+async function applyControl(JSZip, Parser, Serializer, buf, blocks) {
+  const zip = await JSZip.loadAsync(buf);
+  const P = new Parser();
+  const wb = P.parseFromString(await zip.file('xl/workbook.xml').async('string'), 'application/xml');
+  const rels = P.parseFromString(await zip.file('xl/_rels/workbook.xml.rels').async('string'), 'application/xml');
+  let sst = [];
+  if (zip.file('xl/sharedStrings.xml')) {
+    const sd = P.parseFromString(await zip.file('xl/sharedStrings.xml').async('string'), 'application/xml');
+    sst = desc(sd, 'si').map(si => desc(si, 't').map(t => t.textContent).join(''));
+  }
+  const stylesDoc = zip.file('xl/styles.xml') ? P.parseFromString(await zip.file('xl/styles.xml').async('string'), 'application/xml') : null;
+  let stylesChanged = false; const wrapCache = {};
+  function wrapStyle(el) {
+    if (!stylesDoc) return;
+    const s0 = +(el.getAttribute('s') || 0);
+    if (wrapCache[s0] == null) {
+      const xfs = desc(stylesDoc, 'cellXfs')[0]; const list = kids(xfs, 'xf'); const xf = list[s0];
+      const al = xf && kids(xf, 'alignment')[0];
+      if (al && al.getAttribute('wrapText') === '1') wrapCache[s0] = s0;
+      else {
+        const nx = xf ? xf.cloneNode(true) : stylesDoc.createElementNS(S, 'xf');
+        let a = kids(nx, 'alignment')[0];
+        if (!a) { a = stylesDoc.createElementNS(S, 'alignment'); nx.insertBefore(a, nx.firstChild); }
+        a.setAttribute('wrapText', '1'); nx.setAttribute('applyAlignment', '1');
+        xfs.appendChild(nx); xfs.setAttribute('count', String(list.length + 1));
+        wrapCache[s0] = list.length; stylesChanged = true;
+      }
+    }
+    el.setAttribute('s', String(wrapCache[s0]));
+  }
+  const sheets = {};
+  async function openSheet(name) {
+    if (sheets[name]) return sheets[name];
+    const node = desc(wb, 'sheet').find(s => norm(s.getAttribute('name')) === norm(name));
+    if (!node) return null;
+    const rid = node.getAttributeNS(RNS, 'id') || node.getAttribute('r:id');
+    const target = Array.from(rels.getElementsByTagName('Relationship')).find(r => r.getAttribute('Id') === rid).getAttribute('Target');
+    const path = target.startsWith('/') ? target.slice(1) : 'xl/' + target.replace(/^\.\//, '');
+    const doc = P.parseFromString(await zip.file(path).async('string'), 'application/xml');
+    const merges = desc(doc, 'mergeCell').map(m => { const [a, b] = m.getAttribute('ref').split(':'); const [c1, r1] = splitRef(a), [c2, r2] = splitRef(b); return { c1, r1, c2, r2 }; });
+    const cells = {};
+    for (const c of desc(doc, 'c')) {
+      const t = c.getAttribute('t'); const v = kids(c, 'v')[0]; let text = '';
+      if (t === 's' && v) text = sst[+v.textContent] || '';
+      else if (t === 'inlineStr') text = desc(c, 't').map(x => x.textContent).join('');
+      else if (v) text = v.textContent;
+      cells[c.getAttribute('r')] = { el: c, text, formula: kids(c, 'f').length > 0 };
+    }
+    const mergeOf = (c, r) => merges.find(m => c >= m.c1 && c <= m.c2 && r >= m.r1 && r <= m.r2);
+    // 表頭：第 2、3 列。第 2 列的欄名寫在每項的上列；第 3 列寬度和上方相同者寫在下列
+    const headers = [];
+    for (const ref of Object.keys(cells)) {
+      const [c, r] = splitRef(ref); if (r !== 2 && r !== 3) continue;
+      const text = cells[ref].text; if (!text.trim()) continue;
+      const m = mergeOf(c, r) || { c1: c, c2: c, r1: r, r2: r };
+      let offset = 0;
+      if (r === 3) { const above = mergeOf(c, 2) || { c1: c, c2: c }; offset = (above.c1 === m.c1 && above.c2 === m.c2) ? 1 : 0; }
+      headers.push({ text, key: norm(text), col: m.c1, c2: m.c2, offset });
+    }
+    return (sheets[name] = { doc, path, cells, merges, mergeOf, headers });
+  }
+  function setCell(sh, c, r, value, numeric) {
+    const m = sh.mergeOf(c, r); if (m) { c = m.c1; r = m.r1; }
+    const ref = colStr(c) + r; let el = sh.cells[ref] && sh.cells[ref].el;
+    if (!el) {
+      let row = desc(sh.doc, 'row').find(x => +x.getAttribute('r') === r);
+      if (!row) {
+        row = sh.doc.createElementNS(S, 'row'); row.setAttribute('r', String(r));
+        const sd = desc(sh.doc, 'sheetData')[0]; const after = kids(sd, 'row').find(x => +x.getAttribute('r') > r);
+        sd.insertBefore(row, after || null);
+      }
+      el = sh.doc.createElementNS(S, 'c'); el.setAttribute('r', ref);
+      const after = kids(row, 'c').find(x => splitRef(x.getAttribute('r'))[0] > c);
+      row.insertBefore(el, after || null);
+    }
+    while (el.firstChild) el.removeChild(el.firstChild);
+    if (numeric && isFinite(value)) {
+      el.removeAttribute('t'); const v = sh.doc.createElementNS(S, 'v'); v.textContent = String(value); el.appendChild(v);
+      sh.cells[ref] = { el, text: String(value), formula: false }; return ref;
+    }
+    el.setAttribute('t', 'inlineStr');
+    const is = sh.doc.createElementNS(S, 'is'), t = sh.doc.createElementNS(S, 't');
+    t.setAttribute('xml:space', 'preserve'); t.textContent = value; is.appendChild(t); el.appendChild(is);
+    if (/\n/.test(value)) wrapStyle(el);
+    sh.cells[ref] = { el, text: value, formula: false };
+    return ref;
+  }
+  const getText = (sh, c, r) => { const m = sh.mergeOf(c, r); if (m) { c = m.c1; r = m.r1; } return (sh.cells[colStr(c) + r] || {}).text || ''; };
+
+  const results = [];
+  for (const b of blocks) {
+    const res = { block: b, changes: [], missing: [] }; results.push(res);
+    const sh = await openSheet(b.sheet);
+    if (!sh) { res.missing.push('找不到工作表：' + b.sheet); continue; }
+    const kh = sh.headers.find(h => h.key === '項次');
+    if (!kh) { res.missing.push('表頭沒有「項次」'); continue; }
+    let row = null;
+    for (const ref of Object.keys(sh.cells)) {
+      const [c, r] = splitRef(ref);
+      if (r >= 4 && c >= kh.col && c <= kh.c2 && norm(sh.cells[ref].text) === norm(b.key)) { row = r; break; }
+    }
+    if (!row) { res.missing.push('找不到項次：' + b.key); continue; }
+    const nh = sh.headers.find(h => h.key === norm('材料/設備名稱'));
+    if (nh) {
+      let nm = ''; for (let c = nh.col; c <= nh.c2; c++) { const t = getText(sh, c, row + nh.offset); if (t.trim()) nm = t; }
+      res.itemName = nm;
+      if (b.name && !norm(nm).includes(norm(b.name)) && !norm(b.name).includes(norm(nm))) res.missing.push(`項次 ${b.key} 的名稱是「${nm}」，和「${b.name}」不同，請確認項次`);
+    }
+    if (res.missing.length) continue;
+    for (const op of b.ops) {
+      const h = sh.headers.find(x => x.key === norm(op.header));
+      if (!h) { res.missing.push('表頭沒有：' + op.header); continue; }
+      const r = row + h.offset;
+      const m = sh.mergeOf(h.col, r); const cr = m ? [m.c1, m.r1] : [h.col, r];
+      const cell = sh.cells[colStr(cr[0]) + cr[1]];
+      if (cell && cell.formula) { res.missing.push(`「${op.header}」是公式，不覆寫`); continue; }
+      const before = getText(sh, h.col, r);
+      const value = restyleDates(op.value, before);
+      const ref0 = colStr(cr[0]) + cr[1];
+      let after;
+      if (op.mode === '追加') {
+        after = norm(op.header) === norm('檢(試)驗及會同人員') && /^\s*進場\s*[:：]/m.test(before) ? mergeEscort(before, value) : appendText(before, value, op.section);
+        if (squash(after) === squash(before)) { res.changes.push({ header: op.header, ref: ref0, before, after: before, mode: '已有，略過' }); continue; }
+      } else {
+        after = value;
+        if (squash(canonDates(before)) === squash(canonDates(after))) { res.changes.push({ header: op.header, ref: ref0, before, after: before, mode: '相同，略過' }); continue; }
+      }
+      const ref = setCell(sh, h.col, r, after);
+      res.changes.push({ header: op.header, ref, before, after, mode: op.mode });
+    }
+    const H = name => sh.headers.find(x => x.key === norm(name));
+    const autoSet = (name, after, numeric) => {
+      const h = H(name); if (!h) return;
+      const before = getText(sh, h.col, row + h.offset);
+      if (squash(before) === squash(String(after))) { res.changes.push({ header: name, ref: '', before, after: before, mode: '自動計算，不變' }); return; }
+      const ref = setCell(sh, h.col, row + h.offset, after, numeric);
+      res.changes.push({ header: name, ref, before, after: String(after), mode: '自動計算' });
+    };
+    // 導線管這類「日期(N支)…*4M」寫法：依抽樣日期重算抽樣數量、進場數量、累積欄
+    const hSample = H('抽樣日期');
+    const sampleText = hSample ? getText(sh, hSample.col, row + hSample.offset) : '';
+    const pieces = [...sampleText.matchAll(/\(\s*(\d+(?:\.\d+)?)\s*支/g)].map(m => +m[1]);
+    const fm = sampleText.split('\n').find(isFooter);
+    const touched = b.ops.some(o => ['抽樣日期', '實際進場日期', '抽樣數量', '進場數量'].includes(norm(o.header)));
+    let doneAuto = false;
+    if (touched && pieces.length && fm) {
+      const factor = +fm.match(/([\d.]+)/)[1], total = pieces.reduce((x, y) => x + y, 0), meters = Math.round(total * factor * 1000) / 1000;
+      const summary = `${fmtNum(total)}支*${fmtNum(factor)}M=${fmtNum(meters)}M`;
+      autoSet('抽樣數量', summary); autoSet('進場數量', summary);
+      autoSet('累積進場數量', sampleText.split('\n').filter(l => l.trim() && !isHead(l)).map(l => l.trim()).join('\n'));
+      autoSet('累積抽樣數量', meters, true);
+      doneAuto = true;
+    }
+    // 其他寫法：抽樣數量 → 累積抽樣數量、進場數量 → 累積進場數量（加總「日期:數量」）
+    for (const [src, dst] of (doneAuto ? [] : AUTO_SUM)) {
+      if (!b.ops.some(o => norm(o.header) === norm(src))) continue;
+      const hs = H(src), hd = H(dst);
+      if (!hs || !hd) continue;
+      const total = sumQty(getText(sh, hs.col, row + hs.offset));
+      if (total.error) { res.missing.push(`${dst} 沒有自動重算：「${src}」有一行看不懂（${total.error}），請手動填`); continue; }
+      const before = getText(sh, hd.col, row + hd.offset);
+      const unit = (before.match(/^\s*[\d.]+\s*(.*)$/) || [])[1] || (before.trim() ? '' : total.unit);
+      autoSet(dst, fmtNum(total.sum) + (unit || ''));
+    }
+  }
+  for (const sh of Object.values(sheets)) zip.file(sh.path, new Serializer().serializeToString(sh.doc));
+  if (stylesChanged) zip.file('xl/styles.xml', new Serializer().serializeToString(stylesDoc));
+  // 清掉計算鏈，讓 Excel 自行重建
+  if (zip.file('xl/calcChain.xml')) {
+    zip.remove('xl/calcChain.xml');
+    let ct = await zip.file('[Content_Types].xml').async('string');
+    zip.file('[Content_Types].xml', ct.replace(/<Override[^>]*calcChain[^>]*\/>/, ''));
+    let wr = await zip.file('xl/_rels/workbook.xml.rels').async('string');
+    zip.file('xl/_rels/workbook.xml.rels', wr.replace(/<Relationship[^>]*calcChain[^>]*\/>/, ''));
+  }
+  return { data: await zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' }), results };
+}
+
+const Ctl = { parseControlBlock, applyControl, sheetNames };
+if (typeof module !== 'undefined') module.exports = Ctl; else window.Ctl = Ctl;
+})();
+
+</script>
+<script>
+const $ = id => document.getElementById(id);
+const LS = { get:(k,d)=>{ try { const v = localStorage.getItem(k); return v==null ? d : JSON.parse(v); } catch(e) { return d; } },
+             set:(k,v)=>{ try { localStorage.setItem(k, JSON.stringify(v)); } catch(e) {} } };
+function msg(el, text, kind='ok') { $(el).innerHTML = text ? `<div class="msg ${kind}"></div>` : ''; if (text) $(el).firstChild.textContent = text; }
+
+// ---------- 分頁 ----------
+document.querySelectorAll('nav button').forEach(b => b.onclick = () => {
+  document.querySelectorAll('nav button').forEach(x => x.classList.toggle('on', x === b));
+  document.querySelectorAll('section').forEach(s => s.classList.toggle('on', s.id === b.dataset.t));
+});
+
+// ---------- 設定 ----------
+let cfg = LS.get('cfg', { clientId:'', root:'監造工具' });
+let projects = LS.get('projects', []);
+let curProj = LS.get('curProj', 0);
+$('cId').value = cfg.clientId; $('cRoot').value = cfg.root;
+document.querySelectorAll('.rootName').forEach(e => e.textContent = cfg.root);
+
+// ---------- OneDrive (Microsoft Graph) ----------
+const SCOPES = ['Files.ReadWrite', 'User.Read'];
+let msal = null, account = null;
+async function initMsal() {
+  if (!cfg.clientId || !window.msal) return setStatus();
+  msal = new window.msal.PublicClientApplication({
+    auth: { clientId: cfg.clientId, authority: 'https://login.microsoftonline.com/consumers', redirectUri: location.origin + location.pathname },
+    cache: { cacheLocation: 'localStorage' }
+  });
+  try { const r = await msal.handleRedirectPromise(); if (r) account = r.account; } catch(e) { msg('cMsg', '登入失敗：' + e.message, 'err'); }
+  account = account || msal.getAllAccounts()[0] || null;
+  setStatus();
+  if (account) await syncProjectsFromDrive();
+}
+function setStatus() { $('status').textContent = account ? `已連線 OneDrive：${account.username}` : '未連線（本機模式）'; }
+async function token() {
+  try { return (await msal.acquireTokenSilent({ scopes:SCOPES, account })).accessToken; }
+  catch(e) { await msal.acquireTokenRedirect({ scopes:SCOPES, account }); throw new Error('需要重新登入'); }
+}
+const enc = p => p.split('/').map(encodeURIComponent).join('/');
+async function driveGet(path) {
+  const r = await fetch(`https://graph.microsoft.com/v1.0/me/drive/root:/${enc(path)}:/content`, { headers:{ Authorization:'Bearer ' + await token() } });
+  if (r.status === 404) return null;
+  if (!r.ok) throw new Error(`讀取 ${path} 失敗（${r.status}）`);
+  return new Uint8Array(await r.arrayBuffer());
+}
+async function driveExists(path) {
+  const r = await fetch(`https://graph.microsoft.com/v1.0/me/drive/root:/${enc(path)}`, { headers:{ Authorization:'Bearer ' + await token() } });
+  return r.ok;
+}
+async function driveList(path) {
+  const r = await fetch(`https://graph.microsoft.com/v1.0/me/drive/root:/${enc(path)}:/children?$select=name,file`, { headers:{ Authorization:'Bearer ' + await token() } });
+  if (r.status === 404) return [];
+  if (!r.ok) throw new Error(`讀取資料夾 ${path} 失敗（${r.status}）`);
+  return ((await r.json()).value || []).filter(x => x.file).map(x => x.name);
+}
+async function drivePut(path, data, type='application/octet-stream') {
+  const r = await fetch(`https://graph.microsoft.com/v1.0/me/drive/root:/${enc(path)}:/content`, { method:'PUT', headers:{ Authorization:'Bearer ' + await token(), 'Content-Type':type }, body:data });
+  if (!r.ok) throw new Error(`寫入 ${path} 失敗（${r.status}）：${(await r.text()).slice(0,200)}`);
+  return r.json();
+}
+
+$('cSave').onclick = () => {
+  cfg = { clientId: $('cId').value.trim(), root: $('cRoot').value.trim() || '監造工具' };
+  LS.set('cfg', cfg); document.querySelectorAll('.rootName').forEach(e => e.textContent = cfg.root);
+  msg('cMsg', '已儲存，重新整理頁面後生效。');
+};
+$('cLogin').onclick = async () => {
+  if (!cfg.clientId) return msg('cMsg', '請先填 Client ID 並按「儲存設定」，再重新整理頁面。', 'warn');
+  if (!msal) await initMsal();
+  msal.loginRedirect({ scopes:SCOPES, prompt:'select_account' });
+};
+$('cLogout').onclick = () => { if (msal && account) msal.logoutRedirect({ account }); };
+
+// ---------- 範本 ----------
+function b64(u8) { let s=''; for (let i=0;i<u8.length;i+=0x8000) s += String.fromCharCode.apply(null, u8.subarray(i,i+0x8000)); return btoa(s); }
+function unb64(s) { const b = atob(s), u = new Uint8Array(b.length); for (let i=0;i<b.length;i++) u[i]=b.charCodeAt(i); return u; }
+(function migrate() { const old = localStorage.getItem('template'); if (old && !localStorage.getItem('tpl:監造報表範本.xlsx')) { try { localStorage.setItem('tpl:監造報表範本.xlsx', old); localStorage.removeItem('template'); } catch(e) {} } })();
+function localTpls(prefix) { return Object.keys(localStorage).filter(k => k.startsWith(prefix)).map(k => k.slice(prefix.length)).sort(); }
+const projPrefix = () => `tplp:${(projects[curProj] || {}).short || ''}:`;
+function renderTpls() {
+  const sh = localTpls('tpl:'), pj = localTpls(projPrefix()), name = (projects[curProj] || {}).short || '';
+  $('tList').textContent = `這台裝置上的共用範本：${sh.length ? sh.join('、') : '（無）'}\n「${name}」專用範本：${pj.length ? pj.join('、') : '（無）'}`;
+  $('tList').style.whiteSpace = 'pre-wrap';
+}
+$('tFile').onchange = async e => {
+  const prefix = $('tScope').value === 'proj' ? projPrefix() : 'tpl:';
+  const ok = [], bad = [];
+  for (const f of e.target.files) {
+    try { localStorage.setItem(prefix + f.name, b64(new Uint8Array(await f.arrayBuffer()))); ok.push(f.name); }
+    catch(err) { bad.push(f.name); }
+  }
+  for (const k in tplCache) delete tplCache[k];
+  renderTpls(); e.target.value = '';
+  const where = prefix === 'tpl:' ? '共用範本' : `「${projects[curProj].short}」專用範本`;
+  msg('tMsg', (ok.length ? `已存成${where}：` + ok.join('、') : '') + (bad.length ? '\n存不下（裝置空間不足）：' + bad.join('、') : ''), bad.length ? 'warn' : 'ok');
+};
+$('tUpload').onclick = async () => {
+  if (!account) return msg('tMsg', '請先登入 OneDrive。', 'warn');
+  const sh = localTpls('tpl:'), pre = projPrefix(), pj = localTpls(pre), short = projects[curProj].short;
+  if (!sh.length && !pj.length) return msg('tMsg', '請先選擇範本檔。', 'warn');
+  try {
+    for (const n of sh) await drivePut(`${cfg.root}/範本/${n}`, unb64(localStorage.getItem('tpl:' + n)));
+    for (const n of pj) await drivePut(`${cfg.root}/${short}/範本/${n}`, unb64(localStorage.getItem(pre + n)));
+    msg('tMsg', `已上傳。共用：${sh.join('、') || '（無）'}；「${short}」專用：${pj.join('、') || '（無）'}`);
+  } catch(e) { msg('tMsg', e.message, 'err'); }
+};
+const tplCache = {};
+// 依表單名稱找範本：先找專案自己的，再找共用的（各自先 OneDrive 再這台裝置）。回傳 { data, ext, scope }
+async function getTemplate(name) {
+  const short = (projects[curProj] || {}).short || '';
+  const key = short + '|' + name;
+  if (tplCache[key]) return tplCache[key];
+  const places = [
+    { scope:'專案範本', drive: short ? `${cfg.root}/${short}/範本/` : null, local: `tplp:${short}:` },
+    { scope:'共用範本', drive: `${cfg.root}/範本/`, local: 'tpl:' },
+  ];
+  for (const pl of places) {
+    for (const ext of ['xlsx', 'docx']) {
+      let data = null;
+      if (account && pl.drive) data = await driveGet(`${pl.drive}${name}.${ext}`);
+      if (!data) { const t = localStorage.getItem(`${pl.local}${name}.${ext}`); if (t) data = unb64(t); }
+      if (data) return (tplCache[key] = { data, ext, scope: pl.scope });
+    }
+  }
+  return null;
+}
+renderTpls();
+
+// ---------- 專案 ----------
+const PF = ['short','name','code','duration','startDate','finishDate','changes','amount','amountChanged'];
+const PHOTO_DEFAULT = { perPage:'4', signatures:false, remark: Photos.DEFAULT_REMARK };
+function renderProjects() {
+  if (!projects.length) projects = [{ short:'新專案' }];
+  curProj = Math.min(curProj, projects.length - 1);
+  const opts = projects.map((p,i) => `<option value="${i}">${(p.short||'未命名').replace(/</g,'&lt;')}</option>`).join('');
+  $('pSel').innerHTML = opts; $('dProj').innerHTML = opts;
+  $('pSel').value = curProj; $('dProj').value = curProj;
+  PF.forEach(k => $('p_' + k).value = projects[curProj][k] || '');
+  const pr = projects[curProj];
+  $('p_perPage').value = pr.perPage || PHOTO_DEFAULT.perPage;
+  $('p_signatures').checked = pr.signatures != null ? !!pr.signatures : PHOTO_DEFAULT.signatures;
+  $('p_remark').value = pr.remark != null ? pr.remark : PHOTO_DEFAULT.remark;
+}
+function pickProj(i) { curProj = +i; LS.set('curProj', curProj); renderProjects(); renderTpls(); if (window.renderCtls) renderCtls(); }
+$('pSel').onchange = e => pickProj(e.target.value);
+$('dProj').onchange = e => pickProj(e.target.value);
+$('pNew').onclick = () => { projects.push({ short:'新專案' + (projects.length+1) }); pickProj(projects.length - 1); };
+$('pDel').onclick = async () => {
+  if (!confirm(`確定刪除「${projects[curProj].short}」的專案設定？（OneDrive 上已產出的報表不會被刪）`)) return;
+  projects.splice(curProj, 1); curProj = 0; await saveProjects(); renderProjects();
+};
+$('pSave').onclick = async () => {
+  const p = {}; PF.forEach(k => p[k] = $('p_' + k).value.trim());
+  p.perPage = $('p_perPage').value; p.signatures = $('p_signatures').checked; p.remark = $('p_remark').value.trim();
+  if (!p.short) return msg('pMsg', '請填專案簡稱。', 'warn');
+  if (/[\\/:*?"<>|]/.test(p.short)) return msg('pMsg', '專案簡稱不能有 \\ / : * ? " < > | 這些符號。', 'warn');
+  projects[curProj] = p;
+  try { await saveProjects(); renderProjects(); msg('pMsg', account ? '已儲存（含 OneDrive）。' : '已儲存在這台裝置。'); }
+  catch(e) { msg('pMsg', e.message, 'err'); }
+};
+async function saveProjects() {
+  LS.set('projects', projects);
+  if (account) await drivePut(`${cfg.root}/專案清單.json`, JSON.stringify(projects, null, 2), 'application/json');
+}
+async function syncProjectsFromDrive() {
+  try {
+    const d = await driveGet(`${cfg.root}/專案清單.json`);
+    if (d) { projects = JSON.parse(new TextDecoder().decode(d)); LS.set('projects', projects); renderProjects(); }
+    else if (projects.some(p => p.name)) await saveProjects();
+  } catch(e) { msg('cMsg', '讀取 OneDrive 專案清單失敗：' + e.message, 'err'); }
+}
+
+// ---------- 日報 ＋ 查驗表單 ----------
+let parsed = null, existing = null, forms = [];
+const OPTS = ['累計工期','剩餘工期','預定進度','實際進度','工期展延天數','不計工期'];
+const safeName = s => String(s || '').replace(/[\\/:*?"<>|\r\n]/g, '').trim();
+$('bPaste').onclick = async () => {
+  try { $('dText').value = await navigator.clipboard.readText(); } catch(e) { msg('dMsg', '這個瀏覽器不允許讀剪貼簿，請手動長按貼上。', 'warn'); }
+};
+function mode() { return document.querySelector('input[name=mode]:checked').value; }
+function current() {
+  if (!parsed) return null;
+  return existing && mode() === 'merge' ? Core.mergeReport(existing, parsed) : parsed;
+}
+async function loadDay(proj, p) {
+  const key = Core.ymd(p);
+  if (account) { const d = await driveGet(`${cfg.root}/${proj.short}/日報資料/${key}.json`); return d ? Core.unpackReport(new TextDecoder().decode(d)) : null; }
+  const v = localStorage.getItem(`day:${proj.short}:${key}`); return v ? Core.unpackReport(v) : null;
+}
+async function saveDay(proj, rep) {
+  const key = Core.ymd(rep.date), txt = Core.packReport(rep);
+  if (account) await drivePut(`${cfg.root}/${proj.short}/日報資料/${key}.json`, txt, 'application/json');
+  else try { localStorage.setItem(`day:${proj.short}:${key}`, txt); } catch(e) {}
+}
+function fillTable(tbl, rows) {
+  tbl.innerHTML = rows.map(() => '<tr><th></th><td></td></tr>').join('');
+  [...tbl.rows].forEach((tr, i) => { tr.cells[0].textContent = rows[i][0]; tr.cells[1].textContent = rows[i][1]; });
+}
+function renderPreview() {
+  const r = current();
+  fillTable($('pvTable'), [
+    ['填報日期', r.date ? Core.rocText(r.date) : '（沒有日期）'],
+    ['天氣', `上午：${r.am}　下午：${r.pm}`],
+    ['施工日誌', [r.logSame && '同廠商施工日誌', r.logActual && '實際完成項目及數量'].filter(Boolean).join('、') || '（未勾選）'],
+    ['一、施工項目及數量', r.s1.join('\n') || '無'],
+    ['二、設計圖說施工監督', r.s2.join('\n') || '無'],
+    ['三、材料查核', r.s3.join('\n') || '無'],
+    ['四、施工前檢查', r.precheck || '（未勾選）'],
+    ['四、其他職安衛', r.s4.join('\n') || '無'],
+    ['五、其他', r.s5.join('\n') || '無'],
+  ]);
+  OPTS.forEach(k => $('o' + k).value = r.opt[k] || '');
+}
+document.querySelectorAll('input[name=mode]').forEach(x => x.onchange = renderPreview);
+
+// 內容裡的「專案：」自動切換
+function autoProject(name) {
+  if (!name) return '';
+  const n = name.replace(/\s/g, '');
+  let i = projects.findIndex(p => (p.short || '').replace(/\s/g, '') === n);
+  if (i < 0) i = projects.findIndex(p => p.short && (n.includes(p.short) || p.short.includes(n)));
+  if (i < 0) return `內容寫的專案「${name}」在專案設定裡找不到，目前用「${projects[curProj].short}」。`;
+  if (i !== curProj) pickProj(i);
+  return '';
+}
+
+async function renderForms() {
+  const box = $('formCards'); box.innerHTML = '';
+  for (const f of forms) {
+    const card = document.createElement('div'); card.className = 'card';
+    const h = document.createElement('h2'); h.textContent = `2. 確認${f.type}：${f.form || '（未寫表單）'}`; card.appendChild(h);
+    const t = document.createElement('table'); card.appendChild(t);
+    const rows = [['日期', f.date ? Core.rocText(f.date) : '（沒有日期）'], ['位置', f.place || '（未寫）'], ['存放位置', `${f.type}/${Forms.categoryOf(f)}/${f.date ? Core.ymd(f.date).slice(0, -2) : '?'}/`]];
+    for (const fd of f.fields) rows.push([fd.label, fd.value]);
+    for (const it of f.items) rows.push([it.label, it.cols.map(c => `${c.header}：${c.value}`).join('\n')]);
+    fillTable(t, rows);
+    const warn = [...f.warnings];
+    f.tpl = f.form ? await getTemplate(f.form).catch(e => { warn.push('讀範本失敗：' + e.message); return null; }) : null;
+    if (f.form && !f.tpl) warn.push(`找不到範本「${f.form}」，請到「連線與範本」加入同名的 .docx 或 .xlsx。`);
+    if (f.tpl) {
+      const r = await Forms.fillForm(JSZip, DOMParser, XMLSerializer, f.tpl.data, f.tpl.ext, f);
+      if (r.missing.length) warn.push('範本裡對不到：' + r.missing.join('、'));
+    }
+    f.ok = !!f.tpl && !!f.date;
+    // 查驗照片
+    const ph = document.createElement('div');
+    ph.innerHTML = `<label>查驗照片（依順序選擇${f.photos.length ? `，共 ${f.photos.length} 張說明` : ''}）</label><input type="file" accept="image/*" multiple><div class="hint"></div>`;
+    const inp = ph.querySelector('input'), list = ph.querySelector('.hint');
+    f.files = [];
+    const showList = () => {
+      const n = Math.max(f.files.length, f.photos.length);
+      const lines = [];
+      for (let i = 0; i < n; i++) lines.push(`${i + 1}. ${f.files[i] ? f.files[i].name : '（還沒選照片）'} → ${(f.photos[i] || {}).desc || '（沒有說明）'}`);
+      list.textContent = lines.join('\n'); list.style.whiteSpace = 'pre-wrap';
+      if (f.files.length && f.photos.length && f.files.length !== f.photos.length) list.textContent += `\n⚠ 照片 ${f.files.length} 張、說明 ${f.photos.length} 則，數量不同，請確認順序。`;
+    };
+    inp.onchange = () => { f.files = Array.from(inp.files); showList(); };
+    showList(); card.appendChild(ph);
+    const m = document.createElement('div'); card.appendChild(m);
+    m.innerHTML = `<div class="msg ${warn.length ? 'warn' : 'ok'}"></div>`;
+    m.firstChild.textContent = warn.length ? '請檢查：\n' + warn.join('\n') : `使用${f.tpl.scope}：${f.form}.${f.tpl.ext}，所有欄位都對得上。`;
+    box.appendChild(card);
+  }
+}
+
+$('bParse').onclick = async () => {
+  const blocks = Forms.splitBlocks($('dText').value);
+  const daily = blocks.find(b => b.type === '監造日報');
+  forms = blocks.filter(b => b.type !== '監造日報' && b.type !== '管制總表').map(b => Forms.parseFormBlock(b.type, b.text));
+  ctls = blocks.filter(b => b.type === '管制總表').map(b => Ctl.parseControlBlock(b.text));
+  parsed = daily ? Core.parseReport(daily.text) : null;
+  const notes = [];
+  const pj = autoProject((parsed && parsed.project) || (forms.find(f => f.project) || {}).project || (ctls.find(c => c.project) || {}).project);
+  if (pj) notes.push(pj);
+  existing = null;
+  if (parsed) {
+    if (parsed.opt['展延天數'] && !parsed.opt['工期展延天數']) parsed.opt['工期展延天數'] = parsed.opt['展延天數'];
+    const proj = projects[curProj];
+    if (parsed.date && proj && proj.short) {
+      try { existing = await loadDay(proj, parsed.date); } catch(e) { return msg('dMsg', '讀取當天既有日報失敗：' + e.message, 'err'); }
+    }
+    $('modeBox').style.display = existing ? 'block' : 'none';
+    if (existing) { $('modeTxt').textContent = `${Core.rocText(parsed.date)} 已經有日報了。預設是「補登」，下方預覽是合併後的結果。`; document.querySelector('input[value=merge]').checked = true; }
+    renderPreview();
+    if (!existing) notes.push(...parsed.warnings);
+  }
+  $('pvCard').style.display = parsed ? 'block' : 'none';
+  try { await renderForms(); } catch(e) { notes.push('表單預覽失敗：' + e.message); }
+  try { await renderCtlPreview(); } catch(e) { notes.push('管制總表預覽失敗：' + e.message); }
+  $('makeCard').style.display = (parsed || forms.length || ctls.length) ? 'block' : 'none';
+  msg('mMsg', '');
+  if (!parsed && !forms.length && !ctls.length) return msg('dMsg', '沒有讀到任何內容。', 'warn');
+  const what = [parsed && '監造日報', ...forms.map(f => f.form || f.type), ctls.length && `管制總表 ${ctls.length} 筆`].filter(Boolean).join('、');
+  msg('dMsg', `讀到：${what}` + (notes.length ? '\n請檢查：\n' + notes.join('\n') : '\n請往下確認。'), notes.length ? 'warn' : 'ok');
+  ($('pvCard').style.display === 'block' ? $('pvCard') : $('formCards')).scrollIntoView({ behavior:'smooth' });
+};
+
+const MIME = { xlsx:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', docx:'application/vnd.openxmlformats-officedocument.wordprocessingml.document' };
+function download(u8, name) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([u8], { type: MIME[name.split('.').pop()] || 'application/octet-stream' }));
+  a.download = name; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+}
+
+// 原始紀錄：先刪掉同一筆舊資料再加新資料
+async function updateRecords(folder, drop, rows) {
+  const path = `${folder}/原始紀錄.xlsx`;
+  const head = ['日期', '類別', '內容', '來源'];
+  let data = [head];
+  const old = await driveGet(path);
+  if (old) {
+    const wb = XLSX.read(old, { type:'array' });
+    data = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header:1, defval:'' });
+    if (!data.length) data = [head];
+  }
+  data = [data[0], ...data.slice(1).filter(r => !drop(r)), ...rows];
+  const ws = XLSX.utils.aoa_to_sheet(data);
+  ws['!cols'] = [{ wch:14 }, { wch:20 }, { wch:80 }, { wch:10 }];
+  const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, '原始紀錄');
+  await drivePut(path, XLSX.write(wb, { type:'array', bookType:'xlsx' }));
+}
+function formSummary(f) {
+  return `${f.form}｜${f.place || ''}｜` + f.items.map(it => {
+    const r = it.cols.find(c => /結果/.test(c.header)); return r ? `${it.label}：${r.value}` : it.label;
+  }).join('；');
+}
+
+$('bMake').onclick = async () => {
+  const proj = projects[curProj];
+  if (!proj || !proj.short) return msg('mMsg', '請先到「專案設定」建立專案。', 'warn');
+  if (parsed && !proj.name) return msg('mMsg', '這個專案還沒填基本資料，請先到「專案設定」。', 'warn');
+  if (parsed && !parsed.date) return msg('mMsg', '日報沒有日期，無法產出。', 'err');
+  $('bMake').disabled = true; msg('mMsg', '產出中…', 'warn');
+  const done = [], fail = [], links = [];
+  const folder = `${cfg.root}/${proj.short}`;
+  // 存到「種類/民國年月/檔名」，例如 施工查驗/11512/…
+  const save = async (sub, date, name, data) => {
+    const dir = `${sub}/${Core.ymd(date).slice(0, -2)}`;
+    if (account) {
+      if (sub !== '監造日誌' && await driveExists(`${folder}/${dir}/${name}`) && !confirm(`OneDrive 已經有 ${dir}/${name}，要覆蓋嗎？`)) { fail.push(`${name}：已取消（沒有覆蓋）`); return; }
+      const item = await drivePut(`${folder}/${dir}/${name}`, data); done.push(`${dir}/${name}`); if (item.webUrl) links.push([name, item.webUrl]);
+    }
+    else { download(data, name); done.push(name); await new Promise(r => setTimeout(r, 400)); }
+  };
+  try {
+    if (parsed) {
+      try {
+        const rep = current();
+        OPTS.forEach(k => { const v = $('o' + k).value.trim(); if (v) rep.opt[k] = v; else delete rep.opt[k]; });
+        const tpl = await getTemplate('監造報表範本');
+        if (!tpl) throw new Error('找不到「監造報表範本」');
+        const name = `監造報表_${Core.ymd(rep.date)}.xlsx`;
+        if (account && !existing && await driveExists(`${folder}/監造日誌/${Core.ymd(rep.date).slice(0, -2)}/${name}`) && !confirm(`OneDrive 已經有 ${name}，要覆蓋嗎？`)) throw new Error('已取消');
+        await save('監造日誌', rep.date, name, await Core.fillTemplate(JSZip, tpl.data, Core.buildCells(rep, proj)));
+        if (account) { const d = Core.rocText(rep.date); await updateRecords(folder, r => r[0] === d && r[3] === '監造日報', Core.recordRows(rep).map(r => [...r, '監造日報'])); }
+        await saveDay(proj, rep);
+      } catch(e) { fail.push('監造報表：' + e.message); }
+    }
+    for (const f of forms) {
+      try {
+        if (!f.ok) throw new Error(f.tpl ? '沒有日期' : '找不到範本');
+        const r = await Forms.fillForm(JSZip, DOMParser, XMLSerializer, f.tpl.data, f.tpl.ext, f);
+        const name = safeName(`${f.form}_${Core.ymd(f.date)}${f.place ? '_' + f.place : ''}`) + '.' + f.tpl.ext;
+        const sub = `${safeName(f.type)}/${safeName(Forms.categoryOf(f))}`;
+        await save(sub, f.date, name, r.data);
+        if (f.files && f.files.length) {
+          const per = +(proj.perPage || 4), sig = !!proj.signatures;
+          const slots = [];
+          for (let i = 0; i < f.files.length; i++) {
+            const cap = f.photos[i] || {};
+            const img = await Photos.preparePhoto(f.files[i], Photos.photoBox(per, sig, cap.desc || ''));
+            slots.push(Object.assign(img, { date: Photos.rocDate(f.date), place: cap.place || f.place, desc: cap.desc || '' }));
+          }
+          const kind = /材料/.test(f.type) ? '材料設備進場查驗照片' : '施工查驗照片';
+          const doc = await Photos.buildPhotoDocx(JSZip, { title: `「${proj.name || proj.short}」${kind}`, remark: proj.remark != null ? proj.remark : Photos.DEFAULT_REMARK, signatures: sig, perPage: per, slots });
+          await save(sub, f.date, name.replace(/\.(docx|xlsx)$/, '') + '_照片.docx', doc);
+        }
+        if (account) {
+          const d = Core.rocText(f.date), key = `${f.form}｜${f.place || ''}｜`;
+          await updateRecords(folder, row => row[0] === d && row[3] === f.type && String(row[2]).startsWith(key), [[d, f.type, formSummary(f), f.type]]);
+        }
+      } catch(e) { fail.push(`${f.form || f.type}：${e.message}`); }
+    }
+    try { await saveCtl(folder, done, fail, links); } catch(e) { fail.push('管制總表：' + e.message); }
+  } finally { $('bMake').disabled = false; }
+  const lines = [];
+  if (done.length) lines.push((account ? '已存到 OneDrive「' + folder + '」：\n' : '已下載（本機模式）：\n') + done.join('\n'));
+  if (account && done.some(x => !x.startsWith('管制總表/'))) lines.push('原始紀錄已更新。');
+  if (fail.length) lines.push('沒有完成：\n' + fail.join('\n'));
+  $('mMsg').innerHTML = `<div class="msg ${fail.length ? (done.length ? 'warn' : 'err') : 'ok'}"></div>`;
+  $('mMsg').firstChild.textContent = lines.join('\n\n');
+  for (const [n, u] of links) { const a = document.createElement('a'); a.href = u; a.target = '_blank'; a.textContent = '開啟 ' + n; a.style.display = 'block'; a.style.marginTop = '6px'; $('mMsg').firstChild.appendChild(a); }
+};
+
+// ---------- 管制總表 ----------
+const ctlPrefix = () => `ctl:${(projects[curProj] || {}).short || ''}:`;
+window.renderCtls = function () {
+  const l = localTpls(ctlPrefix()), name = (projects[curProj] || {}).short || '';
+  $('cList').textContent = `「${name}」在這台裝置上的總表：${l.length ? l.join('、') : '（無）'}`;
+};
+$('cFile').onchange = async e => {
+  const pre = ctlPrefix(), ok = [], bad = [];
+  for (const f of e.target.files) {
+    try { localStorage.setItem(pre + f.name, b64(new Uint8Array(await f.arrayBuffer()))); ok.push(f.name); } catch(err) { bad.push(f.name); }
+  }
+  renderCtls(); e.target.value = '';
+  msg('ctlMsg', (ok.length ? '已存：' + ok.join('、') : '') + (bad.length ? '\n存不下（裝置空間不足，建議接上 OneDrive 使用）：' + bad.join('、') : ''), bad.length ? 'warn' : 'ok');
+};
+$('cUpload').onclick = async () => {
+  if (!account) return msg('ctlMsg', '請先登入 OneDrive。', 'warn');
+  const pre = ctlPrefix(), l = localTpls(pre), short = projects[curProj].short;
+  if (!l.length) return msg('ctlMsg', '請先選擇總表檔。', 'warn');
+  try { for (const n of l) await drivePut(`${cfg.root}/${short}/管制總表/${n}`, unb64(localStorage.getItem(pre + n))); msg('ctlMsg', '已上傳：' + l.join('、')); }
+  catch(e) { msg('ctlMsg', e.message, 'err'); }
+};
+renderCtls();
+
+// 讀出專案所有總表 { file, where, data, sheets }
+async function loadCtlBooks() {
+  const short = projects[curProj].short, books = [];
+  if (account) for (const n of (await driveList(`${cfg.root}/${short}/管制總表`)).filter(n => /\.xlsx$/i.test(n) && !n.startsWith('~$'))) {
+    const data = await driveGet(`${cfg.root}/${short}/管制總表/${n}`);
+    books.push({ file: n, where: 'drive', data });
+  }
+  const pre = ctlPrefix();
+  for (const n of localTpls(pre)) if (!books.some(b => b.file === n)) books.push({ file: n, where: 'local', data: unb64(localStorage.getItem(pre + n)) });
+  for (const b of books) b.sheets = (await Ctl.sheetNames(JSZip, DOMParser, b.data)).map(x => x.replace(/\s/g, ''));
+  return books;
+}
+// 把各區塊分到所屬的活頁簿
+function groupCtl(books, blocks) {
+  const groups = new Map(), lost = [];
+  for (const bl of blocks) {
+    const key = bl.sheet.replace(/\s/g, '');
+    const book = books.find(b => b.sheets.includes(key));
+    if (!book) { lost.push(bl); continue; }
+    if (!groups.has(book)) groups.set(book, []);
+    groups.get(book).push(bl);
+  }
+  return { groups, lost };
+}
+let ctls = [];
+async function renderCtlPreview() {
+  const box = $('ctlCard'); box.innerHTML = '';
+  if (!ctls.length) { box.style.display = 'none'; return; }
+  box.style.display = 'block';
+  const h = document.createElement('h2'); h.textContent = `2. 確認管制總表更新（${ctls.length} 筆）`; box.appendChild(h);
+  const warn = [];
+  ctls.forEach(c => c.warnings.forEach(w => warn.push(`${c.sheet} ${c.key}：${w}`)));
+  let books = [];
+  try { books = await loadCtlBooks(); } catch(e) { warn.push('讀取總表失敗：' + e.message); }
+  if (!books.length) warn.push('這個專案還沒有管制總表，請到「連線與範本」加入。');
+  const { groups, lost } = groupCtl(books, ctls);
+  lost.forEach(b => warn.push(`找不到含工作表「${b.sheet}」的總表檔`));
+  const rows = [];
+  for (const [book, bl] of groups) {
+    const r = await Ctl.applyControl(JSZip, DOMParser, XMLSerializer, book.data, bl);
+    for (const x of r.results) {
+      x.missing.forEach(m => warn.push(`${x.block.key}：${m}`));
+      for (const c of x.changes) rows.push([`${x.block.key} ${x.itemName || ''}\n${c.header}（${c.mode}）`, `${c.before || '（空白）'}\n→ ${c.after}`]);
+    }
+  }
+  const t = document.createElement('table'); box.appendChild(t); fillTable(t, rows);
+  const m = document.createElement('div'); box.appendChild(m);
+  m.innerHTML = `<div class="msg ${warn.length ? 'warn' : 'ok'}"></div>`;
+  m.firstChild.textContent = warn.length ? '請檢查：\n' + warn.join('\n') : '所有項次和欄位都對得上。';
+}
+async function saveCtl(folder, done, fail, links) {
+  if (!ctls.length) return;
+  const books = await loadCtlBooks();   // 產出前重新讀最新版本
+  const { groups, lost } = groupCtl(books, ctls);
+  lost.forEach(b => fail.push(`管制總表：找不到「${b.sheet}」`));
+  for (const [book, bl] of groups) {
+    try {
+      const r = await Ctl.applyControl(JSZip, DOMParser, XMLSerializer, book.data, bl);
+      const bad = r.results.filter(x => x.missing.length);
+      bad.forEach(x => fail.push(`管制總表 ${x.block.key}：${x.missing.join('、')}`));
+      if (!r.results.some(x => x.changes.length)) continue;
+      if (book.where === 'drive') {
+        const item = await drivePut(`${folder}/管制總表/${book.file}`, r.data);
+        done.push(`管制總表/${book.file}`); if (item.webUrl) links.push([book.file, item.webUrl]);
+      } else {
+        try { localStorage.setItem(ctlPrefix() + book.file, b64(r.data)); } catch(e) { fail.push(`${book.file}：裝置空間不足，只能下載`); }
+        download(r.data, book.file); done.push(book.file + '（已更新這台裝置上的總表）');
+      }
+    } catch(e) { fail.push(`${book.file}：${e.message}`); }
+  }
+}
+
+renderProjects();
+initMsal();
+</script>
+</body>
+</html>
