@@ -1033,7 +1033,7 @@ async function applyControl(JSZip, Parser, Serializer, buf, blocks) {
       const factor = +fm.match(/([\d.]+)/)[1], total = pieces.reduce((x, y) => x + y, 0), meters = Math.round(total * factor * 1000) / 1000;
       const summary = `${fmtNum(total)}支*${fmtNum(factor)}M=${fmtNum(meters)}M`;
       autoSet('抽樣數量', summary); autoSet('進場數量', summary);
-      autoSet('累積進場數量', sampleText.split('\n').filter(l => l.trim() && !isHead(l)).map(l => l.trim()).join('\n'));
+      autoSet('累積進場數量', sampleText.split('\n').map(l => l.replace(/^\s*\d{1,2}[.．、]\s*[^\d\s(（:：]+[:：]?\s*/, '').trim()).filter(Boolean).join('\n'));
       autoSet('累積抽樣數量', meters, true);
       doneAuto = true;
     }
