@@ -44,7 +44,7 @@
 </head>
 <body>
 <header>
-  <h1>監造日誌助手</h1>
+  <h1>監造日誌助手 <span style="font-size:12px;opacity:.7;font-weight:400">版本 1215c</span></h1>
   <div id="status">未連線（本機模式）</div>
 </header>
 <nav>
@@ -1027,7 +1027,7 @@ async function applyControl(JSZip, Parser, Serializer, buf, blocks) {
     const sampleText = hSample ? getText(sh, hSample.col, row + hSample.offset) : '';
     const pieces = [...sampleText.matchAll(/\(\s*(\d+(?:\.\d+)?)\s*支/g)].map(m => +m[1]);
     const fm = sampleText.split('\n').find(isFooter);
-    const touched = b.ops.some(o => ['抽樣日期', '實際進場日期', '抽樣數量', '進場數量'].includes(norm(o.header)));
+    const touched = b.ops.length > 0;   // 只要這個項次有寫入，就重算一次，順便修正舊資料
     let doneAuto = false;
     if (touched && pieces.length && fm) {
       const factor = +fm.match(/([\d.]+)/)[1], total = pieces.reduce((x, y) => x + y, 0), meters = Math.round(total * factor * 1000) / 1000;
