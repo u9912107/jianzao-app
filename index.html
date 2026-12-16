@@ -46,7 +46,7 @@
 </head>
 <body>
 <header>
-  <h1>監造作業助手 <span style="font-size:12px;opacity:.7;font-weight:400">版本 1215d</span></h1>
+  <h1>監造作業助手 <span style="font-size:12px;opacity:.7;font-weight:400">版本 1216a</span></h1>
   <div id="status">未連線（本機模式）</div>
 </header>
 <nav>
@@ -361,6 +361,7 @@ function parseFormBlock(type, text) {
     if ((m = line.match(/^日期[：:]\s*(.*)$/))) { f.date = Core.parseDate(m[1]); if (!f.date) f.warnings.push('日期看不懂：' + m[1]); continue; }
     if ((m = line.match(/^位置[：:]\s*(.*)$/))) { f.place = m[1].trim(); continue; }
     if ((m = line.match(/^分類[：:]\s*(.*)$/))) { f.category = m[1].trim(); continue; }
+    if ((m = line.match(/^分頁[：:]\s*(.*)$/))) { f.sheet = m[1].trim(); continue; }
     const parts = line.split(/[｜|]/);
     if (parts[0] === '照片' && parts.length >= 2) {
       const ph = { desc: '', place: '' };
@@ -469,7 +470,7 @@ async function fillDocx(JSZip, Parser, Serializer, buf, f) {
         for (const col of it.cols) {
           // 往上找含有此欄名的表頭列
           let hc = null;
-          for (let h = ri - 1; h >= 0 && !hc; h--) hc = rows[h].find(c => norm(c.text) === norm(col.header));
+          for (let h = ri - 1; h >= 0 && !hc; h--) hc = rows[h].find(c => norm(c.text) === norm(col.header)) || rows[h].find(c => norm(c.text).startsWith(norm(col.header)));
           const target = hc && row.find(c => c.col <= hc.col && hc.col < c.col + c.span);
           if (target) wSetCell(doc, target.tc, col.value); else missing.push(`「${it.label}」的欄位：${col.header}`);
         }
@@ -492,7 +493,14 @@ async function fillXlsx(JSZip, Parser, Serializer, buf, f) {
   const P = new Parser();
   const wb = P.parseFromString(await zip.file('xl/workbook.xml').async('string'), 'application/xml');
   const rels = P.parseFromString(await zip.file('xl/_rels/workbook.xml.rels').async('string'), 'application/xml');
-  const first = desc(wb, S, 'sheet').find(s => s.getAttribute('state') !== 'hidden');
+  // 一個檔案有多個分頁時，用「分頁：」指定；沒寫就用第一個顯示中的分頁
+  const sheetsEl = desc(wb, S, 'sheet');
+  const sk = s => String(s || '').replace(/[\s　]/g, '');
+  let first = null;
+  if (f.sheet) {
+    first = sheetsEl.find(x => sk(x.getAttribute('name')) === sk(f.sheet)) || sheetsEl.find(x => sk(x.getAttribute('name')).includes(sk(f.sheet)));
+    if (!first) { return { data: null, missing: [`找不到分頁：${f.sheet}`], sheets: sheetsEl.map(x => x.getAttribute('name')) }; }
+  } else first = sheetsEl.find(s => s.getAttribute('state') !== 'hidden');
   const rid = first.getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships', 'id') || first.getAttribute('r:id');
   const target = Array.from(rels.getElementsByTagName('Relationship')).find(r => r.getAttribute('Id') === rid).getAttribute('Target');
   const path = target.startsWith('/') ? target.slice(1) : 'xl/' + target.replace(/^\.\//, '');
@@ -568,11 +576,29 @@ async function fillXlsx(JSZip, Parser, Serializer, buf, f) {
     if (!hit) { missing.push('項目：' + it.label); continue; }
     for (const col of it.cols) {
       const hk = norm(col.header);
-      const h = all.filter(x => x.r < hit.r && norm(x.text) === hk).sort((a, b) => b.r - a.r)[0];
+      let h = all.filter(x => x.r < hit.r && norm(x.text) === hk).sort((a, b) => b.r - a.r)[0];
+      if (!h) h = all.filter(x => x.r < hit.r && norm(x.text).startsWith(hk)).sort((a, b) => b.r - a.r)[0];   // 例如「實際抽查情形」對到「實際抽查情形(敘述抽查值)」
       if (h) setXCell(h.c, hit.r, col.value); else missing.push(`「${it.label}」的欄位：${col.header}`);
     }
   }
   zip.file(path, new Serializer().serializeToString(sheet));
+  // 多分頁：只留填寫的那一頁顯示，其他隱藏（列印時只印這一張）
+  if (sheetsEl.length > 1) {
+    const idx = sheetsEl.indexOf(first);
+    sheetsEl.forEach(x => { if (x === first) x.removeAttribute('state'); else x.setAttribute('state', 'hidden'); });
+    const view = desc(wb, S, 'workbookView')[0];
+    if (view) { view.setAttribute('activeTab', String(idx)); view.setAttribute('firstSheet', String(idx)); }
+    zip.file('xl/workbook.xml', new Serializer().serializeToString(wb));
+    for (const x of sheetsEl) {
+      if (x === first) continue;
+      const rid2 = x.getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships', 'id') || x.getAttribute('r:id');
+      const t2 = Array.from(rels.getElementsByTagName('Relationship')).find(r => r.getAttribute('Id') === rid2).getAttribute('Target');
+      const p2 = t2.startsWith('/') ? t2.slice(1) : 'xl/' + t2.replace(/^\.\//, '');
+      const xs = await zip.file(p2).async('string');
+      zip.file(p2, xs.replace(/ tabSelected="1"/g, ''));
+    }
+    zip.file(path, new Serializer().serializeToString(sheet).replace(/<sheetView(?=[\s>\/])(?![^>]*tabSelected)/, '<sheetView tabSelected="1"'));
+  }
   if (stylesDoc && Object.keys(wrapCache).length) zip.file('xl/styles.xml', new Serializer().serializeToString(stylesDoc));
   return { data: await zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' }), missing };
 }
@@ -583,6 +609,10 @@ function fillForm(JSZip, Parser, Serializer, buf, ext, f) {
 // 存檔用的項目分類：有寫「分類：」就用它，否則由表單名稱推出（去掉版本編號、_公版、…紀錄表）
 function categoryOf(f) {
   if (f.category) return f.category;
+  if (f.sheet) {
+    const n = String(f.sheet).replace(/^[\s\d\-－.]+/, '').replace(/[（(]\s*\d+\s*[-－/]\s*\d+\s*[)）]\s*$/, '').replace(/\s*(施工抽查紀錄|抽查紀錄|施工查驗紀錄|紀錄)\s*$/, '').replace(/\s+/g, '').trim();
+    if (n) return n;
+  }
   let n = String(f.form || f.type || '其他').trim();
   for (let i = 0; i < 3; i++) n = n.replace(/[-_－—]\s*(\d+(\/\d+)?|公版)\s*$/, '').trim();
   const short = n.replace(/(施工抽查|施工查驗|材料品質抽驗|材料抽驗|品質抽驗|抽驗|抽查|查驗|檢查|檢驗)?(紀錄表|記錄表|紀錄|記錄|表)$/, '').trim();
@@ -1301,7 +1331,7 @@ async function renderForms() {
     const card = document.createElement('div'); card.className = 'card';
     const h = document.createElement('h2'); h.textContent = `2. 確認${f.type}：${f.form || '（未寫表單）'}`; card.appendChild(h);
     const t = document.createElement('table'); card.appendChild(t);
-    const rows = [['日期', f.date ? Core.rocText(f.date) : '（沒有日期）'], ['位置', f.place || '（未寫）'], ['存放位置', `${f.type}/${Forms.categoryOf(f)}/${f.date ? Core.ymd(f.date).slice(0, -2) : '?'}/`]];
+    const rows = [...(f.sheet ? [['分頁', f.sheet]] : []), ['日期', f.date ? Core.rocText(f.date) : '（沒有日期）'], ['位置', f.place || '（未寫）'], ['存放位置', `${f.type}/${Forms.categoryOf(f)}/${f.date ? Core.ymd(f.date).slice(0, -2) : '?'}/`]];
     for (const fd of f.fields) rows.push([fd.label, fd.value]);
     for (const it of f.items) rows.push([it.label, it.cols.map(c => `${c.header}：${c.value}`).join('\n')]);
     fillTable(t, rows);
@@ -1431,7 +1461,8 @@ $('bMake').onclick = async () => {
       try {
         if (!f.ok) throw new Error(f.tpl ? '沒有日期' : '找不到範本');
         const r = await Forms.fillForm(JSZip, DOMParser, XMLSerializer, f.tpl.data, f.tpl.ext, f);
-        const name = safeName(`${f.form}_${Core.ymd(f.date)}${f.place ? '_' + f.place : ''}`) + '.' + f.tpl.ext;
+        if (!r.data) throw new Error(r.missing.join('、'));
+        const name = safeName(`${f.sheet || f.form}_${Core.ymd(f.date)}${f.place ? '_' + f.place : ''}`) + '.' + f.tpl.ext;
         const sub = `${safeName(f.type)}/${safeName(Forms.categoryOf(f))}`;
         await save(sub, f.date, name, r.data);
         if (f.files && f.files.length) {
