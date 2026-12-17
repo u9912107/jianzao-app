@@ -10,7 +10,7 @@
 <title>監造作業助手</title>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/@azure/msal-browser@2.39.0/lib/msal-browser.min.js"></script>
+<script src="https://accounts.google.com/gsi/client" async></script>
 <style>
   :root { --ink:#1d2733; --mut:#5b6876; --line:#d7dde4; --bg:#f4f6f8; --acc:#1f3b57; --ok:#2e7d4f; --warn:#a15c00; --err:#b3261e; }
   * { box-sizing:border-box; }
@@ -46,7 +46,7 @@
 </head>
 <body>
 <header>
-  <h1>監造作業助手 <span style="font-size:12px;opacity:.7;font-weight:400">版本 1216a</span></h1>
+  <h1>監造作業助手 <span style="font-size:12px;opacity:.7;font-weight:400">版本 1217g</span></h1>
   <div id="status">未連線（本機模式）</div>
 </header>
 <nav>
@@ -102,7 +102,7 @@
   </div>
   <div class="card">
     <h2>專案基本資料（每份報表固定帶入）</h2>
-    <label>專案簡稱（也是 OneDrive 資料夾名稱）</label><input id="p_short">
+    <label>專案簡稱（也是 Google 雲端 資料夾名稱）</label><input id="p_short">
     <label>工程名稱</label><input id="p_name">
     <div class="row">
       <div><label>工程編號</label><input id="p_code"></div>
@@ -127,31 +127,31 @@
 
 <section id="conn">
   <div class="card">
-    <h2>OneDrive 連線</h2>
-    <label>應用程式 (用戶端) 識別碼 Client ID</label>
-    <input id="cId" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx">
-    <label>OneDrive 根資料夾</label>
+    <h2>Google 雲端硬碟連線</h2>
+    <label>OAuth 用戶端 ID</label>
+    <input id="cId" placeholder="xxxxxxxx.apps.googleusercontent.com">
+    <label>雲端硬碟根資料夾（在「我的雲端硬碟」底下）</label>
     <input id="cRoot" value="監造工具">
-    <div class="btns"><button class="s" id="cSave">儲存設定</button><button class="p" id="cLogin">登入 Microsoft</button><button class="s" id="cLogout">登出</button></div>
-    <p class="hint">沒填 Client ID 或沒登入時是「本機模式」：報表直接下載到這台裝置，不會存到 OneDrive，也不會更新原始紀錄。</p>
+    <div class="btns"><button class="s" id="cSave">儲存設定</button><button class="p" id="cLogin">登入 Google</button><button class="s" id="cLogout">登出</button></div>
+    <p class="hint">沒填 Client ID 或沒登入時是「本機模式」：報表直接下載到這台裝置，不會存到 Google 雲端，也不會更新原始紀錄。</p>
     <div id="cMsg"></div>
   </div>
   <div class="card">
     <h2>表單範本</h2>
-    <p class="hint">範本的檔名就是表單名稱，例如「監造報表範本.xlsx」「開關箱設備施工抽查紀錄表-1.docx」。App 會先找專案自己的範本（OneDrive「<span class="rootName">監造工具</span>/專案簡稱/範本/」），找不到才用共用範本（「<span class="rootName">監造工具</span>/範本/」）。本機模式則使用存在這台裝置的範本。可一次選多個檔。</p>
+    <p class="hint">範本的檔名就是表單名稱，例如「監造報表範本.xlsx」「開關箱設備施工抽查紀錄表-1.docx」。App 會先找專案自己的範本（Google 雲端「<span class="rootName">監造工具</span>/專案簡稱/範本/」），找不到才用共用範本（「<span class="rootName">監造工具</span>/範本/」）。本機模式則使用存在這台裝置的範本。可一次選多個檔。</p>
     <label>選的檔案要存成</label>
     <select id="tScope"><option value="shared">共用範本（所有專案）</option><option value="proj">目前專案專用</option></select>
     <input type="file" id="tFile" accept=".xlsx,.docx" multiple style="margin-top:8px">
     <div id="tList" class="hint"></div>
-    <div class="btns"><button class="s" id="tUpload">把這台裝置的範本上傳到 OneDrive</button></div>
+    <div class="btns"><button class="s" id="tUpload">把這台裝置的範本上傳到 Google 雲端</button></div>
     <div id="tMsg"></div>
   </div>
   <div class="card">
     <h2>管制總表（目前專案）</h2>
-    <p class="hint">放材料送審、材料檢(試)驗管制總表的 Excel，例如電力設備、儀電設備各一份。App 會依內容寫的「總表：工作表名稱」找到對應的檔案和工作表，再依「項次」更新那一列。OneDrive 位置：「<span class="rootName">監造工具</span>/專案簡稱/管制總表/」。</p>
+    <p class="hint">放材料送審、材料檢(試)驗管制總表的 Excel，例如電力設備、儀電設備各一份。App 會依內容寫的「總表：工作表名稱」找到對應的檔案和工作表，再依「項次」更新那一列。Google 雲端 位置：「<span class="rootName">監造工具</span>/專案簡稱/管制總表/」。</p>
     <input type="file" id="cFile" accept=".xlsx" multiple>
     <div id="cList" class="hint"></div>
-    <div class="btns"><button class="s" id="cUpload">把這台裝置的總表上傳到 OneDrive</button></div>
+    <div class="btns"><button class="s" id="cUpload">把這台裝置的總表上傳到 Google 雲端</button></div>
     <div id="ctlMsg"></div>
   </div>
 </section>
@@ -1112,52 +1112,111 @@ document.querySelectorAll('nav button').forEach(b => b.onclick = () => {
 });
 
 // ---------- 設定 ----------
+const DEFAULT_GOOGLE_ID = '1044512419881-hnaqpm6cp0l9gfp1mpuq74dnlrk7647g.apps.googleusercontent.com';
 let cfg = LS.get('cfg', { clientId:'', root:'監造工具' });
+// 舊的微軟 Client ID 或空白：自動換成 Google 的用戶端 ID
+if (!/\.apps\.googleusercontent\.com$/.test(cfg.clientId || '')) { cfg.clientId = DEFAULT_GOOGLE_ID; LS.set('cfg', cfg); }
 let projects = LS.get('projects', []);
 let curProj = LS.get('curProj', 0);
 $('cId').value = cfg.clientId; $('cRoot').value = cfg.root;
 document.querySelectorAll('.rootName').forEach(e => e.textContent = cfg.root);
 
-// ---------- OneDrive (Microsoft Graph) ----------
-const SCOPES = ['Files.ReadWrite', 'User.Read'];
-let msal = null, account = null;
-async function initMsal() {
-  if (!cfg.clientId || !window.msal) return setStatus();
-  msal = new window.msal.PublicClientApplication({
-    auth: { clientId: cfg.clientId, authority: 'https://login.microsoftonline.com/consumers', redirectUri: location.origin + location.pathname },
-    cache: { cacheLocation: 'localStorage' }
+// ---------- Google 雲端硬碟 ----------
+const SCOPE = 'https://www.googleapis.com/auth/drive';
+let account = null, tokenClient = null;
+let tok = LS.get('gtoken', null);   // { access_token, exp, email }
+const tokenValid = () => tok && tok.access_token && tok.exp > Date.now() + 60000;
+function setStatus() { $('status').textContent = account ? `已連線 Google 雲端：${account.username}` : (tok && tok.email ? `登入已過期，按任一按鈕會自動續期（${tok.email}）` : '未連線（本機模式）'); }
+function initTokenClient() {
+  if (tokenClient || !cfg.clientId || !(window.google && google.accounts && google.accounts.oauth2)) return !!tokenClient;
+  tokenClient = google.accounts.oauth2.initTokenClient({ client_id: cfg.clientId, scope: SCOPE, callback: () => {} });
+  return true;
+}
+// 需要時跳出 Google 授權（必須由按鈕觸發，所以每個按鈕一開始先呼叫這個）
+function ensureAuth(forcePrompt) {
+  if (!cfg.clientId) return Promise.resolve(false);
+  if (!forcePrompt && tokenValid()) return Promise.resolve(true);
+  if (!forcePrompt && !(tok && tok.email)) return Promise.resolve(false);   // 從沒登入過：維持本機模式
+  if (!initTokenClient()) return Promise.reject(new Error('Google 登入元件還沒載入，請稍候再試或重新整理'));
+  return new Promise((resolve, reject) => {
+    tokenClient.callback = async r => {
+      if (r.error) return reject(new Error('Google 登入失敗：' + r.error));
+      tok = { access_token: r.access_token, exp: Date.now() + (r.expires_in || 3600) * 1000, email: (tok && tok.email) || '' };
+      try {
+        const me = await fetch('https://www.googleapis.com/drive/v3/about?fields=user', { headers: { Authorization: 'Bearer ' + tok.access_token } }).then(x => x.json());
+        tok.email = (me.user && me.user.emailAddress) || tok.email;
+      } catch(e) {}
+      LS.set('gtoken', tok); account = { username: tok.email }; setStatus(); resolve(true);
+    };
+    tokenClient.error_callback = e => reject(new Error('Google 登入視窗被關閉或擋住：' + (e && e.type || '')));
+    tokenClient.requestAccessToken({ prompt: forcePrompt ? 'select_account consent' : '' });
   });
-  try { const r = await msal.handleRedirectPromise(); if (r) account = r.account; } catch(e) { msg('cMsg', '登入失敗：' + e.message, 'err'); }
-  account = account || msal.getAllAccounts()[0] || null;
-  setStatus();
-  if (account) await syncProjectsFromDrive();
 }
-function setStatus() { $('status').textContent = account ? `已連線 OneDrive：${account.username}` : '未連線（本機模式）'; }
 async function token() {
-  try { return (await msal.acquireTokenSilent({ scopes:SCOPES, account })).accessToken; }
-  catch(e) { await msal.acquireTokenRedirect({ scopes:SCOPES, account }); throw new Error('需要重新登入'); }
+  if (!tokenValid()) throw new Error('Google 登入已過期，請再按一次按鈕');
+  return tok.access_token;
 }
-const enc = p => p.split('/').map(encodeURIComponent).join('/');
+async function initMsal() {   // 名稱沿用：啟動時恢復登入狀態
+  if (tokenValid()) { account = { username: tok.email }; setStatus(); await syncProjectsFromDrive(); }
+  else setStatus();
+}
+// 路徑 → 檔案 ID（Google 雲端硬碟用 ID 不用路徑，這裡逐層找資料夾）
+const idCache = {};
+const q = s => String(s).replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+async function gapi(url, opt = {}) {
+  const r = await fetch(url, Object.assign({}, opt, { headers: Object.assign({ Authorization: 'Bearer ' + await token() }, opt.headers || {}) }));
+  if (!r.ok) throw new Error(`Google 雲端硬碟錯誤（${r.status}）：${(await r.text()).slice(0, 200)}`);
+  return r;
+}
+async function findChild(parentId, name, folder) {
+  const query = `'${parentId}' in parents and name = '${q(name)}' and trashed = false` + (folder === true ? " and mimeType = 'application/vnd.google-apps.folder'" : folder === false ? " and mimeType != 'application/vnd.google-apps.folder'" : '');
+  const r = await gapi('https://www.googleapis.com/drive/v3/files?fields=files(id,name,webViewLink)&pageSize=10&q=' + encodeURIComponent(query));
+  return ((await r.json()).files || [])[0] || null;
+}
+async function folderId(path, create) {
+  const parts = path.split('/').filter(Boolean); let id = 'root', key = '';
+  for (const p of parts) {
+    key += '/' + p;
+    if (idCache[key]) { id = idCache[key]; continue; }
+    let f = await findChild(id, p, true);
+    if (!f) {
+      if (!create) return null;
+      const r = await gapi('https://www.googleapis.com/drive/v3/files?fields=id', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: p, mimeType: 'application/vnd.google-apps.folder', parents: [id] }) });
+      f = await r.json();
+    }
+    id = idCache[key] = f.id;
+  }
+  return id;
+}
+const splitPath = path => { const i = path.lastIndexOf('/'); return [path.slice(0, i), path.slice(i + 1)]; };
+async function fileOf(path) { const [dir, name] = splitPath(path); const pid = await folderId(dir, false); return pid ? findChild(pid, name, false) : null; }
 async function driveGet(path) {
-  const r = await fetch(`https://graph.microsoft.com/v1.0/me/drive/root:/${enc(path)}:/content`, { headers:{ Authorization:'Bearer ' + await token() } });
-  if (r.status === 404) return null;
-  if (!r.ok) throw new Error(`讀取 ${path} 失敗（${r.status}）`);
+  const f = await fileOf(path); if (!f) return null;
+  const r = await gapi(`https://www.googleapis.com/drive/v3/files/${f.id}?alt=media`);
   return new Uint8Array(await r.arrayBuffer());
 }
-async function driveExists(path) {
-  const r = await fetch(`https://graph.microsoft.com/v1.0/me/drive/root:/${enc(path)}`, { headers:{ Authorization:'Bearer ' + await token() } });
-  return r.ok;
-}
+async function driveExists(path) { return !!(await fileOf(path)); }
 async function driveList(path) {
-  const r = await fetch(`https://graph.microsoft.com/v1.0/me/drive/root:/${enc(path)}:/children?$select=name,file`, { headers:{ Authorization:'Bearer ' + await token() } });
-  if (r.status === 404) return [];
-  if (!r.ok) throw new Error(`讀取資料夾 ${path} 失敗（${r.status}）`);
-  return ((await r.json()).value || []).filter(x => x.file).map(x => x.name);
+  const pid = await folderId(path, false); if (!pid) return [];
+  const query = `'${pid}' in parents and trashed = false and mimeType != 'application/vnd.google-apps.folder'`;
+  const r = await gapi('https://www.googleapis.com/drive/v3/files?fields=files(name)&pageSize=200&q=' + encodeURIComponent(query));
+  return ((await r.json()).files || []).map(x => x.name);
 }
-async function drivePut(path, data, type='application/octet-stream') {
-  const r = await fetch(`https://graph.microsoft.com/v1.0/me/drive/root:/${enc(path)}:/content`, { method:'PUT', headers:{ Authorization:'Bearer ' + await token(), 'Content-Type':type }, body:data });
-  if (!r.ok) throw new Error(`寫入 ${path} 失敗（${r.status}）：${(await r.text()).slice(0,200)}`);
-  return r.json();
+async function drivePut(path, data, type = 'application/octet-stream') {
+  const [dir, name] = splitPath(path);
+  const pid = await folderId(dir, true);
+  const blob = data instanceof Blob ? data : new Blob([data], { type });
+  const old = await findChild(pid, name, false);
+  let r;
+  if (old) r = await gapi(`https://www.googleapis.com/upload/drive/v3/files/${old.id}?uploadType=media&fields=id,webViewLink`, { method: 'PATCH', headers: { 'Content-Type': type }, body: blob });
+  else {
+    const form = new FormData();
+    form.append('metadata', new Blob([JSON.stringify({ name, parents: [pid] })], { type: 'application/json' }));
+    form.append('file', blob);
+    r = await gapi('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,webViewLink', { method: 'POST', body: form });
+  }
+  const j = await r.json();
+  return { webUrl: j.webViewLink };
 }
 
 $('cSave').onclick = () => {
@@ -1166,11 +1225,13 @@ $('cSave').onclick = () => {
   msg('cMsg', '已儲存，重新整理頁面後生效。');
 };
 $('cLogin').onclick = async () => {
-  if (!cfg.clientId) return msg('cMsg', '請先填 Client ID 並按「儲存設定」，再重新整理頁面。', 'warn');
-  if (!msal) await initMsal();
-  msal.loginRedirect({ scopes:SCOPES, prompt:'select_account' });
+  if (!cfg.clientId) return msg('cMsg', '請先填 Client ID 並按「儲存設定」。', 'warn');
+  try { await ensureAuth(true); msg('cMsg', '已登入 ' + tok.email); await syncProjectsFromDrive(); } catch(e) { msg('cMsg', e.message, 'err'); }
 };
-$('cLogout').onclick = () => { if (msal && account) msal.logoutRedirect({ account }); };
+$('cLogout').onclick = () => {
+  if (tok && tok.access_token && window.google) try { google.accounts.oauth2.revoke(tok.access_token, () => {}); } catch(e) {}
+  tok = null; account = null; LS.set('gtoken', null); setStatus(); msg('cMsg', '已登出。');
+};
 
 // ---------- 範本 ----------
 function b64(u8) { let s=''; for (let i=0;i<u8.length;i+=0x8000) s += String.fromCharCode.apply(null, u8.subarray(i,i+0x8000)); return btoa(s); }
@@ -1196,7 +1257,8 @@ $('tFile').onchange = async e => {
   msg('tMsg', (ok.length ? `已存成${where}：` + ok.join('、') : '') + (bad.length ? '\n存不下（裝置空間不足）：' + bad.join('、') : ''), bad.length ? 'warn' : 'ok');
 };
 $('tUpload').onclick = async () => {
-  if (!account) return msg('tMsg', '請先登入 OneDrive。', 'warn');
+  try { await ensureAuth(); } catch(e) { return msg('tMsg', e.message, 'err'); }
+  if (!account) return msg('tMsg', '請先登入 Google 雲端硬碟。', 'warn');
   const sh = localTpls('tpl:'), pre = projPrefix(), pj = localTpls(pre), short = projects[curProj].short;
   if (!sh.length && !pj.length) return msg('tMsg', '請先選擇範本檔。', 'warn');
   try {
@@ -1206,7 +1268,7 @@ $('tUpload').onclick = async () => {
   } catch(e) { msg('tMsg', e.message, 'err'); }
 };
 const tplCache = {};
-// 依表單名稱找範本：先找專案自己的，再找共用的（各自先 OneDrive 再這台裝置）。回傳 { data, ext, scope }
+// 依表單名稱找範本：先找專案自己的，再找共用的（各自先 Google 雲端 再這台裝置）。回傳 { data, ext, scope }
 async function getTemplate(name) {
   const short = (projects[curProj] || {}).short || '';
   const key = short + '|' + name;
@@ -1247,16 +1309,18 @@ $('pSel').onchange = e => pickProj(e.target.value);
 $('dProj').onchange = e => pickProj(e.target.value);
 $('pNew').onclick = () => { projects.push({ short:'新專案' + (projects.length+1) }); pickProj(projects.length - 1); };
 $('pDel').onclick = async () => {
-  if (!confirm(`確定刪除「${projects[curProj].short}」的專案設定？（OneDrive 上已產出的報表不會被刪）`)) return;
+  try { await ensureAuth(); } catch(e) { return msg('pMsg', e.message, 'err'); }
+  if (!confirm(`確定刪除「${projects[curProj].short}」的專案設定？（Google 雲端 上已產出的報表不會被刪）`)) return;
   projects.splice(curProj, 1); curProj = 0; await saveProjects(); renderProjects();
 };
 $('pSave').onclick = async () => {
+  try { await ensureAuth(); } catch(e) { return msg('pMsg', e.message, 'err'); }
   const p = {}; PF.forEach(k => p[k] = $('p_' + k).value.trim());
   p.perPage = $('p_perPage').value; p.signatures = $('p_signatures').checked; p.remark = $('p_remark').value.trim();
   if (!p.short) return msg('pMsg', '請填專案簡稱。', 'warn');
   if (/[\\/:*?"<>|]/.test(p.short)) return msg('pMsg', '專案簡稱不能有 \\ / : * ? " < > | 這些符號。', 'warn');
   projects[curProj] = p;
-  try { await saveProjects(); renderProjects(); msg('pMsg', account ? '已儲存（含 OneDrive）。' : '已儲存在這台裝置。'); }
+  try { await saveProjects(); renderProjects(); msg('pMsg', account ? '已儲存（含 Google 雲端）。' : '已儲存在這台裝置。'); }
   catch(e) { msg('pMsg', e.message, 'err'); }
 };
 async function saveProjects() {
@@ -1268,7 +1332,7 @@ async function syncProjectsFromDrive() {
     const d = await driveGet(`${cfg.root}/專案清單.json`);
     if (d) { projects = JSON.parse(new TextDecoder().decode(d)); LS.set('projects', projects); renderProjects(); }
     else if (projects.some(p => p.name)) await saveProjects();
-  } catch(e) { msg('cMsg', '讀取 OneDrive 專案清單失敗：' + e.message, 'err'); }
+  } catch(e) { msg('cMsg', '讀取 Google 雲端 專案清單失敗：' + e.message, 'err'); }
 }
 
 // ---------- 日報 ＋ 查驗表單 ----------
@@ -1365,6 +1429,7 @@ async function renderForms() {
 }
 
 $('bParse').onclick = async () => {
+  try { await ensureAuth(); } catch(e) { return msg('dMsg', e.message, 'err'); }
   const blocks = Forms.splitBlocks($('dText').value);
   const daily = blocks.find(b => b.type === '監造日報');
   forms = blocks.filter(b => b.type !== '監造日報' && b.type !== '管制總表').map(b => Forms.parseFormBlock(b.type, b.text));
@@ -1421,12 +1486,13 @@ async function updateRecords(folder, drop, rows) {
   await drivePut(path, XLSX.write(wb, { type:'array', bookType:'xlsx' }));
 }
 function formSummary(f) {
-  return `${f.form}｜${f.place || ''}｜` + f.items.map(it => {
+  return `${f.sheet || f.form}｜${f.place || ''}｜` + f.items.map(it => {
     const r = it.cols.find(c => /結果/.test(c.header)); return r ? `${it.label}：${r.value}` : it.label;
   }).join('；');
 }
 
 $('bMake').onclick = async () => {
+  try { await ensureAuth(); } catch(e) { return msg('mMsg', e.message, 'err'); }
   const proj = projects[curProj];
   if (!proj || !proj.short) return msg('mMsg', '請先到「專案設定」建立專案。', 'warn');
   if (parsed && !proj.name) return msg('mMsg', '這個專案還沒填基本資料，請先到「專案設定」。', 'warn');
@@ -1438,7 +1504,7 @@ $('bMake').onclick = async () => {
   const save = async (sub, date, name, data) => {
     const dir = `${sub}/${Core.ymd(date).slice(0, -2)}`;
     if (account) {
-      if (sub !== '監造日誌' && await driveExists(`${folder}/${dir}/${name}`) && !confirm(`OneDrive 已經有 ${dir}/${name}，要覆蓋嗎？`)) { fail.push(`${name}：已取消（沒有覆蓋）`); return; }
+      if (sub !== '監造日誌' && await driveExists(`${folder}/${dir}/${name}`) && !confirm(`Google 雲端 已經有 ${dir}/${name}，要覆蓋嗎？`)) { fail.push(`${name}：已取消（沒有覆蓋）`); return; }
       const item = await drivePut(`${folder}/${dir}/${name}`, data); done.push(`${dir}/${name}`); if (item.webUrl) links.push([name, item.webUrl]);
     }
     else { download(data, name); done.push(name); await new Promise(r => setTimeout(r, 400)); }
@@ -1451,7 +1517,7 @@ $('bMake').onclick = async () => {
         const tpl = await getTemplate('監造報表範本');
         if (!tpl) throw new Error('找不到「監造報表範本」');
         const name = `監造報表_${Core.ymd(rep.date)}.xlsx`;
-        if (account && !existing && await driveExists(`${folder}/監造日誌/${Core.ymd(rep.date).slice(0, -2)}/${name}`) && !confirm(`OneDrive 已經有 ${name}，要覆蓋嗎？`)) throw new Error('已取消');
+        if (account && !existing && await driveExists(`${folder}/監造日誌/${Core.ymd(rep.date).slice(0, -2)}/${name}`) && !confirm(`Google 雲端 已經有 ${name}，要覆蓋嗎？`)) throw new Error('已取消');
         await save('監造日誌', rep.date, name, await Core.fillTemplate(JSZip, tpl.data, Core.buildCells(rep, proj)));
         if (account) { const d = Core.rocText(rep.date); await updateRecords(folder, r => r[0] === d && r[3] === '監造日報', Core.recordRows(rep).map(r => [...r, '監造日報'])); }
         await saveDay(proj, rep);
@@ -1478,7 +1544,7 @@ $('bMake').onclick = async () => {
           await save(sub, f.date, name.replace(/\.(docx|xlsx)$/, '') + '_照片.docx', doc);
         }
         if (account) {
-          const d = Core.rocText(f.date), key = `${f.form}｜${f.place || ''}｜`;
+          const d = Core.rocText(f.date), key = `${f.sheet || f.form}｜${f.place || ''}｜`;
           await updateRecords(folder, row => row[0] === d && row[3] === f.type && String(row[2]).startsWith(key), [[d, f.type, formSummary(f), f.type]]);
         }
       } catch(e) { fail.push(`${f.form || f.type}：${e.message}`); }
@@ -1486,7 +1552,7 @@ $('bMake').onclick = async () => {
     try { await saveCtl(folder, done, fail, links); } catch(e) { fail.push('管制總表：' + e.message); }
   } finally { $('bMake').disabled = false; }
   const lines = [];
-  if (done.length) lines.push((account ? '已存到 OneDrive「' + folder + '」：\n' : '已下載（本機模式）：\n') + done.join('\n'));
+  if (done.length) lines.push((account ? '已存到 Google 雲端「' + folder + '」：\n' : '已下載（本機模式）：\n') + done.join('\n'));
   if (account && done.some(x => !x.startsWith('管制總表/'))) lines.push('原始紀錄已更新。');
   if (fail.length) lines.push('沒有完成：\n' + fail.join('\n'));
   $('mMsg').innerHTML = `<div class="msg ${fail.length ? (done.length ? 'warn' : 'err') : 'ok'}"></div>`;
@@ -1506,10 +1572,11 @@ $('cFile').onchange = async e => {
     try { localStorage.setItem(pre + f.name, b64(new Uint8Array(await f.arrayBuffer()))); ok.push(f.name); } catch(err) { bad.push(f.name); }
   }
   renderCtls(); e.target.value = '';
-  msg('ctlMsg', (ok.length ? '已存：' + ok.join('、') : '') + (bad.length ? '\n存不下（裝置空間不足，建議接上 OneDrive 使用）：' + bad.join('、') : ''), bad.length ? 'warn' : 'ok');
+  msg('ctlMsg', (ok.length ? '已存：' + ok.join('、') : '') + (bad.length ? '\n存不下（裝置空間不足，建議接上 Google 雲端 使用）：' + bad.join('、') : ''), bad.length ? 'warn' : 'ok');
 };
 $('cUpload').onclick = async () => {
-  if (!account) return msg('ctlMsg', '請先登入 OneDrive。', 'warn');
+  try { await ensureAuth(); } catch(e) { return msg('ctlMsg', e.message, 'err'); }
+  if (!account) return msg('ctlMsg', '請先登入 Google 雲端硬碟。', 'warn');
   const pre = ctlPrefix(), l = localTpls(pre), short = projects[curProj].short;
   if (!l.length) return msg('ctlMsg', '請先選擇總表檔。', 'warn');
   try { for (const n of l) await drivePut(`${cfg.root}/${short}/管制總表/${n}`, unb64(localStorage.getItem(pre + n))); msg('ctlMsg', '已上傳：' + l.join('、')); }
