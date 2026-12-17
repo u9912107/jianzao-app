@@ -46,7 +46,7 @@
 </head>
 <body>
 <header>
-  <h1>監造作業助手 <span style="font-size:12px;opacity:.7;font-weight:400">版本 1217g</span></h1>
+  <h1>監造作業助手 <span style="font-size:12px;opacity:.7;font-weight:400">版本 1217i</span></h1>
   <div id="status">未連線（本機模式）</div>
 </header>
 <nav>
@@ -139,19 +139,30 @@
   <div class="card">
     <h2>表單範本</h2>
     <p class="hint">範本的檔名就是表單名稱，例如「監造報表範本.xlsx」「開關箱設備施工抽查紀錄表-1.docx」。App 會先找專案自己的範本（Google 雲端「<span class="rootName">監造工具</span>/專案簡稱/範本/」），找不到才用共用範本（「<span class="rootName">監造工具</span>/範本/」）。本機模式則使用存在這台裝置的範本。可一次選多個檔。</p>
-    <label>選的檔案要存成</label>
-    <select id="tScope"><option value="shared">共用範本（所有專案）</option><option value="proj">目前專案專用</option></select>
-    <input type="file" id="tFile" accept=".xlsx,.docx" multiple style="margin-top:8px">
-    <div id="tList" class="hint"></div>
-    <div class="btns"><button class="s" id="tUpload">把這台裝置的範本上傳到 Google 雲端</button></div>
+    <div class="row">
+      <div><label>範本類型</label><select id="tScope"><option value="shared">共用範本（所有專案）</option><option value="proj">目前專案專用</option></select></div>
+      <div><label>存到</label><select id="tDest"><option value="cloud">Google 雲端</option><option value="local">只存這台裝置</option></select></div>
+    </div>
+    <label>選擇檔案（可多選）</label>
+    <input type="file" id="tFile" accept=".xlsx,.docx" multiple>
+    <div class="btns"><button class="p" id="tSave">存入範本</button></div>
+    <div id="tMsg"></div>
+    <div id="tList" class="hint" style="margin-top:12px"></div>
+    <div class="btns"><button class="s" id="tClear">清除這台裝置上的範本</button></div>
+    <p class="hint">登入 Google 後只會使用雲端上的範本，這台裝置存的範本只在未登入（本機模式）時使用。</p>
     <div id="tMsg"></div>
   </div>
   <div class="card">
     <h2>管制總表（目前專案）</h2>
     <p class="hint">放材料送審、材料檢(試)驗管制總表的 Excel，例如電力設備、儀電設備各一份。App 會依內容寫的「總表：工作表名稱」找到對應的檔案和工作表，再依「項次」更新那一列。Google 雲端 位置：「<span class="rootName">監造工具</span>/專案簡稱/管制總表/」。</p>
+    <label>存到</label>
+    <select id="cDest"><option value="cloud">Google 雲端</option><option value="local">只存這台裝置</option></select>
+    <label>選擇檔案（可多選）</label>
     <input type="file" id="cFile" accept=".xlsx" multiple>
-    <div id="cList" class="hint"></div>
-    <div class="btns"><button class="s" id="cUpload">把這台裝置的總表上傳到 Google 雲端</button></div>
+    <div class="btns"><button class="p" id="cSave">存入總表</button></div>
+    <div id="cList" class="hint" style="margin-top:12px"></div>
+    <div class="btns"><button class="s" id="cClear">清除這台裝置上的總表</button></div>
+    <p class="hint">登入 Google 後只會使用雲端上的總表，這台裝置存的總表只在未登入（本機模式）時使用。</p>
     <div id="ctlMsg"></div>
   </div>
 </section>
@@ -1244,28 +1255,38 @@ function renderTpls() {
   $('tList').textContent = `這台裝置上的共用範本：${sh.length ? sh.join('、') : '（無）'}\n「${name}」專用範本：${pj.length ? pj.join('、') : '（無）'}`;
   $('tList').style.whiteSpace = 'pre-wrap';
 }
-$('tFile').onchange = async e => {
-  const prefix = $('tScope').value === 'proj' ? projPrefix() : 'tpl:';
+// 選檔後按「存入範本」：依選擇存到雲端或這台裝置
+$('tSave').onclick = async () => {
+  const files = Array.from($('tFile').files);
+  if (!files.length) return msg('tMsg', '請先選擇範本檔。', 'warn');
+  const toCloud = $('tDest').value === 'cloud', shared = $('tScope').value !== 'proj';
+  const short = (projects[curProj] || {}).short || '';
+  if (!shared && !short) return msg('tMsg', '請先到「專案設定」建立專案。', 'warn');
+  const where = shared ? '共用範本' : `「${short}」專用範本`;
+  if (toCloud) {
+    try { await ensureAuth(); } catch(e) { return msg('tMsg', e.message, 'err'); }
+    if (!account) return msg('tMsg', '還沒登入 Google，請先按上方「登入 Google」，或改選「只存這台裝置」。', 'warn');
+  }
   const ok = [], bad = [];
-  for (const f of e.target.files) {
-    try { localStorage.setItem(prefix + f.name, b64(new Uint8Array(await f.arrayBuffer()))); ok.push(f.name); }
-    catch(err) { bad.push(f.name); }
+  msg('tMsg', '存入中…', 'warn');
+  for (const f of files) {
+    const data = new Uint8Array(await f.arrayBuffer());
+    try {
+      if (toCloud) await drivePut(`${cfg.root}/${shared ? '' : short + '/'}範本/${f.name}`, data);
+      else localStorage.setItem((shared ? 'tpl:' : projPrefix()) + f.name, b64(data));
+      ok.push(f.name);
+    } catch(err) { bad.push(`${f.name}（${toCloud ? err.message : '裝置空間不足'}）`); }
   }
   for (const k in tplCache) delete tplCache[k];
-  renderTpls(); e.target.value = '';
-  const where = prefix === 'tpl:' ? '共用範本' : `「${projects[curProj].short}」專用範本`;
-  msg('tMsg', (ok.length ? `已存成${where}：` + ok.join('、') : '') + (bad.length ? '\n存不下（裝置空間不足）：' + bad.join('、') : ''), bad.length ? 'warn' : 'ok');
+  renderTpls(); $('tFile').value = '';
+  msg('tMsg', (ok.length ? `已存成${where}（${toCloud ? 'Google 雲端' : '這台裝置'}）：` + ok.join('、') : '') + (bad.length ? '\n沒有存成功：' + bad.join('、') : ''), bad.length ? 'warn' : 'ok');
 };
-$('tUpload').onclick = async () => {
-  try { await ensureAuth(); } catch(e) { return msg('tMsg', e.message, 'err'); }
-  if (!account) return msg('tMsg', '請先登入 Google 雲端硬碟。', 'warn');
-  const sh = localTpls('tpl:'), pre = projPrefix(), pj = localTpls(pre), short = projects[curProj].short;
-  if (!sh.length && !pj.length) return msg('tMsg', '請先選擇範本檔。', 'warn');
-  try {
-    for (const n of sh) await drivePut(`${cfg.root}/範本/${n}`, unb64(localStorage.getItem('tpl:' + n)));
-    for (const n of pj) await drivePut(`${cfg.root}/${short}/範本/${n}`, unb64(localStorage.getItem(pre + n)));
-    msg('tMsg', `已上傳。共用：${sh.join('、') || '（無）'}；「${short}」專用：${pj.join('、') || '（無）'}`);
-  } catch(e) { msg('tMsg', e.message, 'err'); }
+$('tClear').onclick = () => {
+  const keys = Object.keys(localStorage).filter(k => k.startsWith('tpl:') || k.startsWith('tplp:'));
+  if (!keys.length) return msg('tMsg', '這台裝置上沒有範本。');
+  if (!confirm(`要清除這台裝置上的 ${keys.length} 個範本嗎？（雲端上的範本不受影響）`)) return;
+  keys.forEach(k => localStorage.removeItem(k)); for (const k in tplCache) delete tplCache[k];
+  renderTpls(); msg('tMsg', `已清除 ${keys.length} 個範本。`);
 };
 const tplCache = {};
 // 依表單名稱找範本：先找專案自己的，再找共用的（各自先 Google 雲端 再這台裝置）。回傳 { data, ext, scope }
@@ -1281,7 +1302,7 @@ async function getTemplate(name) {
     for (const ext of ['xlsx', 'docx']) {
       let data = null;
       if (account && pl.drive) data = await driveGet(`${pl.drive}${name}.${ext}`);
-      if (!data) { const t = localStorage.getItem(`${pl.local}${name}.${ext}`); if (t) data = unb64(t); }
+      if (!data && !account) { const t = localStorage.getItem(`${pl.local}${name}.${ext}`); if (t) data = unb64(t); }   // 登入後只用雲端，避免拿到舊版
       if (data) return (tplCache[key] = { data, ext, scope: pl.scope });
     }
   }
@@ -1566,21 +1587,35 @@ window.renderCtls = function () {
   const l = localTpls(ctlPrefix()), name = (projects[curProj] || {}).short || '';
   $('cList').textContent = `「${name}」在這台裝置上的總表：${l.length ? l.join('、') : '（無）'}`;
 };
-$('cFile').onchange = async e => {
-  const pre = ctlPrefix(), ok = [], bad = [];
-  for (const f of e.target.files) {
-    try { localStorage.setItem(pre + f.name, b64(new Uint8Array(await f.arrayBuffer()))); ok.push(f.name); } catch(err) { bad.push(f.name); }
+$('cSave').onclick = async () => {
+  const files = Array.from($('cFile').files);
+  if (!files.length) return msg('ctlMsg', '請先選擇總表檔。', 'warn');
+  const short = (projects[curProj] || {}).short || '';
+  if (!short) return msg('ctlMsg', '請先到「專案設定」建立專案。', 'warn');
+  const toCloud = $('cDest').value === 'cloud';
+  if (toCloud) {
+    try { await ensureAuth(); } catch(e) { return msg('ctlMsg', e.message, 'err'); }
+    if (!account) return msg('ctlMsg', '還沒登入 Google，請先到上方按「登入 Google」，或改選「只存這台裝置」。', 'warn');
   }
-  renderCtls(); e.target.value = '';
-  msg('ctlMsg', (ok.length ? '已存：' + ok.join('、') : '') + (bad.length ? '\n存不下（裝置空間不足，建議接上 Google 雲端 使用）：' + bad.join('、') : ''), bad.length ? 'warn' : 'ok');
+  const ok = [], bad = [];
+  msg('ctlMsg', '存入中…', 'warn');
+  for (const f of files) {
+    const data = new Uint8Array(await f.arrayBuffer());
+    try {
+      if (toCloud) await drivePut(`${cfg.root}/${short}/管制總表/${f.name}`, data);
+      else localStorage.setItem(ctlPrefix() + f.name, b64(data));
+      ok.push(f.name);
+    } catch(err) { bad.push(`${f.name}（${toCloud ? err.message : '裝置空間不足，建議存到 Google 雲端'}）`); }
+  }
+  renderCtls(); $('cFile').value = '';
+  msg('ctlMsg', (ok.length ? `已存到「${short}」的管制總表（${toCloud ? 'Google 雲端' : '這台裝置'}）：` + ok.join('、') : '') + (bad.length ? '\n沒有存成功：' + bad.join('、') : ''), bad.length ? 'warn' : 'ok');
 };
-$('cUpload').onclick = async () => {
-  try { await ensureAuth(); } catch(e) { return msg('ctlMsg', e.message, 'err'); }
-  if (!account) return msg('ctlMsg', '請先登入 Google 雲端硬碟。', 'warn');
-  const pre = ctlPrefix(), l = localTpls(pre), short = projects[curProj].short;
-  if (!l.length) return msg('ctlMsg', '請先選擇總表檔。', 'warn');
-  try { for (const n of l) await drivePut(`${cfg.root}/${short}/管制總表/${n}`, unb64(localStorage.getItem(pre + n))); msg('ctlMsg', '已上傳：' + l.join('、')); }
-  catch(e) { msg('ctlMsg', e.message, 'err'); }
+$('cClear').onclick = () => {
+  const keys = Object.keys(localStorage).filter(k => k.startsWith('ctl:'));
+  if (!keys.length) return msg('ctlMsg', '這台裝置上沒有總表。');
+  if (!confirm(`要清除這台裝置上的 ${keys.length} 個總表副本嗎？（雲端上的總表不受影響）`)) return;
+  keys.forEach(k => localStorage.removeItem(k));
+  renderCtls(); msg('ctlMsg', `已清除 ${keys.length} 個總表副本。`);
 };
 renderCtls();
 
@@ -1592,7 +1627,7 @@ async function loadCtlBooks() {
     books.push({ file: n, where: 'drive', data });
   }
   const pre = ctlPrefix();
-  for (const n of localTpls(pre)) if (!books.some(b => b.file === n)) books.push({ file: n, where: 'local', data: unb64(localStorage.getItem(pre + n)) });
+  if (!account) for (const n of localTpls(pre)) if (!books.some(b => b.file === n)) books.push({ file: n, where: 'local', data: unb64(localStorage.getItem(pre + n)) });
   for (const b of books) b.sheets = (await Ctl.sheetNames(JSZip, DOMParser, b.data)).map(x => x.replace(/\s/g, ''));
   return books;
 }
@@ -1656,6 +1691,7 @@ async function saveCtl(folder, done, fail, links) {
   }
 }
 
+if (!(tok && tok.email)) { $('tDest').value = 'local'; $('cDest').value = 'local'; }
 renderProjects();
 initMsal();
 </script>
