@@ -46,7 +46,7 @@
 </head>
 <body>
 <header>
-  <h1>監造作業助手 <span style="font-size:12px;opacity:.7;font-weight:400">版本 1217i</span></h1>
+  <h1>監造作業助手 <span style="font-size:12px;opacity:.7;font-weight:400">版本 1218b</span></h1>
   <div id="status">未連線（本機模式）</div>
 </header>
 <nav>
@@ -373,12 +373,13 @@ function parseFormBlock(type, text) {
     if ((m = line.match(/^位置[：:]\s*(.*)$/))) { f.place = m[1].trim(); continue; }
     if ((m = line.match(/^分類[：:]\s*(.*)$/))) { f.category = m[1].trim(); continue; }
     if ((m = line.match(/^分頁[：:]\s*(.*)$/))) { f.sheet = m[1].trim(); continue; }
+    if ((m = line.match(/^照片資料夾[：:]\s*(.*)$/))) { f.photoFolder = m[1].trim().replace(/^\/+|\/+$/g, '').replace(/^我的雲端硬碟\//, ''); continue; }
     const parts = line.split(/[｜|]/);
     if (parts[0] === '照片' && parts.length >= 2) {
-      const ph = { desc: '', place: '' };
+      const ph = { desc: '', place: '', file: '' };
       for (const p of parts.slice(1)) {
-        const m2 = p.match(/^\s*(說明|地點)\s*[=＝](.*)$/);
-        if (m2) ph[m2[1] === '說明' ? 'desc' : 'place'] = val(m2[2]); else ph.desc = val(p);
+        const m2 = p.match(/^\s*(說明|地點|檔名)\s*[=＝](.*)$/);
+        if (m2) ph[{ 說明: 'desc', 地點: 'place', 檔名: 'file' }[m2[1]]] = val(m2[2]); else ph.desc = val(p);
       }
       f.photos.push(ph); continue;
     }
@@ -1430,15 +1431,42 @@ async function renderForms() {
     f.ok = !!f.tpl && !!f.date;
     // 查驗照片
     const ph = document.createElement('div');
-    ph.innerHTML = `<label>查驗照片（依順序選擇${f.photos.length ? `，共 ${f.photos.length} 張說明` : ''}）</label><input type="file" accept="image/*" multiple><div class="hint"></div>`;
+    const byName = f.photos.some(p => p.file);
+    ph.innerHTML = `<label>查驗照片（${f.photoFolder ? `自動從雲端「${f.photoFolder}」抓取；要換照片也可以在這裡選` : byName ? '依檔名自動對應，可一次全選' : '依順序選擇'}${f.photos.length ? `，共 ${f.photos.length} 張說明` : ''}）</label><input type="file" accept="image/*" multiple><div class="hint"></div>`;
     const inp = ph.querySelector('input'), list = ph.querySelector('.hint');
-    f.files = [];
+    f.files = []; f.pairs = []; f.remote = [];
+    // 雲端照片資料夾：先列出裡面的照片（路徑可寫「監造工具/待判讀/…」或「待判讀/…」）
+    if (f.photoFolder && account) {
+      try {
+        let dir = f.photoFolder, names = await driveList(dir);
+        if (!names.length && !dir.startsWith(cfg.root + '/')) { const d2 = `${cfg.root}/${dir}`; const n2 = await driveList(d2); if (n2.length) { dir = d2; names = n2; } }
+        f.remote = names.filter(n => /\.(jpe?g|png|webp|gif|bmp|heic|heif)$/i.test(n)).map(n => ({ name: n, remote: dir + '/' + n }));
+        if (!f.remote.length) warn.push(`雲端資料夾「${f.photoFolder}」裡找不到照片`);
+      } catch(e) { warn.push('讀取雲端照片資料夾失敗：' + e.message); }
+    } else if (f.photoFolder && !account) warn.push('要自動抓雲端照片，請先登入 Google');
+    // 檔名比對：不分大小寫、不看副檔名（IMG_1234.HEIC 也對得到 IMG_1234.jpg）；這台裝置選的照片優先
+    const base = n => String(n || '').toLowerCase().replace(/\.[a-z0-9]+$/, '').trim();
+    const pair = () => {
+      if (!byName && !f.remote.length) { const n = Math.max(f.files.length, f.photos.length); f.pairs = []; for (let i = 0; i < n; i++) f.pairs.push({ file: f.files[i], cap: f.photos[i] || {} }); return; }
+      const left = f.files.slice(), cloud = f.remote.slice(); f.pairs = [];
+      for (const cap of f.photos) {
+        let file = null;
+        if (cap.file) {
+          let i = left.findIndex(x => base(x.name) === base(cap.file));
+          if (i >= 0) file = left.splice(i, 1)[0];
+          else if ((i = cloud.findIndex(x => base(x.name) === base(cap.file))) >= 0) file = cloud.splice(i, 1)[0];
+        }
+        f.pairs.push({ file, cap });
+      }
+      for (const x of left) f.pairs.push({ file: x, cap: {}, extra: true });
+    };
     const showList = () => {
-      const n = Math.max(f.files.length, f.photos.length);
-      const lines = [];
-      for (let i = 0; i < n; i++) lines.push(`${i + 1}. ${f.files[i] ? f.files[i].name : '（還沒選照片）'} → ${(f.photos[i] || {}).desc || '（沒有說明）'}`);
-      list.textContent = lines.join('\n'); list.style.whiteSpace = 'pre-wrap';
-      if (f.files.length && f.photos.length && f.files.length !== f.photos.length) list.textContent += `\n⚠ 照片 ${f.files.length} 張、說明 ${f.photos.length} 則，數量不同，請確認順序。`;
+      pair();
+      const lines = f.pairs.map((p, i) => `${i + 1}. ${p.file ? (p.file.remote ? '☁ ' : '') + p.file.name : `（找不到 ${p.cap.file || '照片'}）`} → ${p.cap.desc || '（沒有說明）'}`);
+      const miss = f.pairs.filter(p => !p.file && (f.files.length || f.remote.length)).length, extra = f.pairs.filter(p => p.extra).length;
+      list.textContent = lines.join('\n') + (f.remote.length ? '\n（☁ 表示從雲端抓取）' : ''); list.style.whiteSpace = 'pre-wrap';
+      if ((byName || f.remote.length) && (f.files.length || f.remote.length) && (miss || extra)) list.textContent += `\n⚠ ${miss ? `有 ${miss} 則說明找不到對應照片` : ''}${miss && extra ? '、' : ''}${extra ? `有 ${extra} 張照片沒有說明（會排在最後）` : ''}。`;
+      if (!byName && !f.remote.length && f.files.length && f.photos.length && f.files.length !== f.photos.length) list.textContent += `\n⚠ 照片 ${f.files.length} 張、說明 ${f.photos.length} 則，數量不同，請確認順序。`;
     };
     inp.onchange = () => { f.files = Array.from(inp.files); showList(); };
     showList(); card.appendChild(ph);
@@ -1552,12 +1580,22 @@ $('bMake').onclick = async () => {
         const name = safeName(`${f.sheet || f.form}_${Core.ymd(f.date)}${f.place ? '_' + f.place : ''}`) + '.' + f.tpl.ext;
         const sub = `${safeName(f.type)}/${safeName(Forms.categoryOf(f))}`;
         await save(sub, f.date, name, r.data);
-        if (f.files && f.files.length) {
+        const pairs = (f.pairs || []).filter(p => p.file);
+        if (pairs.length) {
           const per = +(proj.perPage || 4), sig = !!proj.signatures;
           const slots = [];
-          for (let i = 0; i < f.files.length; i++) {
-            const cap = f.photos[i] || {};
-            const img = await Photos.preparePhoto(f.files[i], Photos.photoBox(per, sig, cap.desc || ''));
+          for (const { file, cap } of pairs) {
+            let img, src = file;
+            try {
+              if (file.remote) {
+                const u8 = await driveGet(file.remote);
+                if (!u8) throw new Error('雲端找不到這張照片');
+                const ext = file.name.split('.').pop().toLowerCase();
+                src = new File([u8], file.name, { type: ext === 'png' ? 'image/png' : ext === 'webp' ? 'image/webp' : 'image/jpeg' });
+              }
+              img = await Photos.preparePhoto(src, Photos.photoBox(per, sig, cap.desc || ''));
+            }
+            catch(e) { throw new Error(`照片 ${file.name} 讀不出來（${/heic|heif/i.test(file.name) ? 'HEIC 格式瀏覽器不支援，請先轉成 JPG' : e.message}）`); }
             slots.push(Object.assign(img, { date: Photos.rocDate(f.date), place: cap.place || f.place, desc: cap.desc || '' }));
           }
           const kind = /材料/.test(f.type) ? '材料設備進場查驗照片' : '施工查驗照片';
